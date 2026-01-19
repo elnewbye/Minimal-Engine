@@ -1,0 +1,27 @@
+cube|5.0|0.2|10.0|1.0|0.4|4.0|Textures/meme.jpg
+cube|6.0|0.6|10.0|1.0|0.4|4.0|Textures/meme.jpg
+cube|7.0|1.0|10.0|1.0|0.4|4.0|Textures/meme.jpg
+cube|8.0|1.4|10.0|1.0|0.4|4.0|Textures/meme.jpg
+cube|9.0|1.8|10.0|1.0|0.4|4.0|Textures/meme.jpg
+cube|10.0|2.2|10.0|1.0|0.4|4.0|Textures/meme.jpg
+
+cube|15.0|0.2|10.0|1.0|6.0|4.0|Textures/meme.jpg
+
+# Paredes Altas
+cube|0|10|10|1|20|20|Textures/meme.jpg
+cube|20|10|10|1|20|20|Textures/meme.jpg
+
+# Escaleras para Parkour (Plataformas escalonadas)
+cube|5|1|0|2|0.5|2|Textures/meme.jpg
+cube|8|3|2|2|0.5|2|Textures/meme.jpg
+cube|11|5|0|2|0.5|2|Textures/meme.jpg
+cube|14|8|2|2|0.5|2|Textures/meme.jpg
+
+# El "Salto de Fe" (Plataforma alta al final)
+cube|14|12|-5|5|0.5|5|Textures/meme.jpg
+
+# Escalera Gigante (Varios bloques apilados)
+cube|-10|1|0|4|2|4|Textures/meme.jpg
+cube|-10|3|-4|4|2|4|Textures/meme.jpg
+cube|-10|5|-8|4|2|4|Textures/meme.jpg
+cube|-10|7|-12|4|2|4|Textures/meme.jpg
