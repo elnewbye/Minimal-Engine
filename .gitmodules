@@ -1,0 +1,9 @@
+[submodule "src/third_party/JoltPhysics"]
+	path = src/third_party/JoltPhysics
+	url = https://github.com/jrouwe/JoltPhysics.git
+[submodule "src/third_party/soloud"]
+	path = src/third_party/soloud
+	url = https://github.com/jarikomppa/soloud.git
+[submodule "src/third_party/raylib"]
+	path = src/third_party/raylib
+	url = https://github.com/raysan5/raylib.git

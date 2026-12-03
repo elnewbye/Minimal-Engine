@@ -1,0 +1,4 @@
+# tipo   nombre      ruta                                               volumen
+sfx      disparo     resources/Sounds/laserSmall_000.ogg            0.85
+sfx      crunch      resources/Sounds/explosionCrunch_000.ogg       0.55
+loop     calor       resources/Sounds/thrusterFire_004.ogg          0.90

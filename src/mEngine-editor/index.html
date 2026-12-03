@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <title>mEngine Editor</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./assets/vendor/xterm.css" />
+  <link rel="stylesheet" href="./css/theme.css" />
+  <link rel="stylesheet" href="./css/layout.css" />
+  <link rel="stylesheet" href="./css/components.css" />
+</head>
+<body>
+
+<div id="app">
+
+  <!-- TOP STATUS BAR -->
+  <div id="topbar">
+    <div class="side">
+      <div class="dot live" id="dot-engine"></div>
+      <span id="text-engine">mEngine · Ready (Lua / C++)</span>
+    </div>
+    <div class="side">
+      <button class="topbar-btn" id="btn-hot-reload" title="Trigger Hot-Reload (F9)">↻ Hot-Reload (F9)</button>
+      <div class="dot" id="dot-runtime"></div>
+      <span id="text-runtime">runtime disconnected</span>
+    </div>
+  </div>
+
+  <!-- MAIN WORKSPACE -->
+  <div id="content-area">
+    <div id="columns">
+
+      <!-- COL 1: SCENE / LEVEL HIERARCHY (replaces Alarms) -->
+      <div class="col" id="col-hierarchy">
+        <div class="col-header">
+          <div class="col-title">Hierarchy</div>
+          <button class="btn-add" id="btn-add-entity">+ Entity</button>
+        </div>
+
+        <div class="entity-box">
+          <input type="text" id="input-entity-name" placeholder="Entity ID (e.g. interceptor_01)">
+          <div class="row2">
+            <select id="input-entity-type">
+              <option value="ship">Ship / Bot</option>
+              <option value="light">Point Light</option>
+              <option value="trigger">Trigger Zone</option>
+              <option value="asteroid">Asteroid Cluster</option>
+              <option value="spawn">Player Spawn</option>
+            </select>
+            <input type="text" id="input-entity-pos" placeholder="0, 0, 0" value="0, 0, 0">
+          </div>
+        </div>
+
+        <div class="hint-desc">Entidades activas del nivel actual (.lua). Haz clic para editar o sincronizar.</div>
+        <div id="entity-list"></div>
+        <button id="sidebar-collapse" title="Collapse Hierarchy">&larr;</button>
+      </div>
+
+      <!-- COL 2: CENTER WORKSPACE (Scripts, Project Files, Node Canvas) -->
+      <div class="col" id="col-workspace">
+        <div class="note-entry" id="btn-open-project">Project Files</div>
+        <div class="note-entry" id="btn-open-sys">System Explorer</div>
+        <div class="note-entry" id="btn-open-canvas">Logic &amp; Level Canvas</div>
+
+        <!-- PANEL 1: PROJECT FILES (Lua / CFG / Shaders) -->
+        <div class="workspace-panel" id="panel-project">
+          <div class="panel-toolbar">
+            <div class="panel-toolbar-left">
+              <span class="panel-title">Project Files (Scripts &amp; Configs)</span>
+              <button class="btn-canvas-toggle" data-origin="panel-project">🎨 Canvas</button>
+            </div>
+            <button class="icon-btn" id="btn-close-project">✕</button>
+          </div>
+          <div class="editor-area-wrapper">
+            <div class="panel-body">
+              <div class="explorer-sidebar" id="proj-sidebar">
+                <div class="explorer-sidebar-header">
+                  <span class="label">Assets / Lua</span>
+                  <div class="spacer"></div>
+                  <button class="explorer-sidebar-toggle" data-target="proj-sidebar" title="Collapse">◀</button>
+                  <button class="explorer-icon-btn" id="btn-new-proj-file" title="New file">+</button>
+                </div>
+                <div class="explorer-file-list" id="proj-file-list"></div>
+              </div>
+              <div class="editor-main-col">
+                <div class="editor-toolbar" id="proj-editor-toolbar" style="display:none;"></div>
+                <div id="monaco-container" style="display:none;"></div>
+                <div id="monaco-placeholder">Selecciona un archivo (.lua, .cfg, .glsl) a la izquierda,<br>o crea uno nuevo.</div>
+              </div>
+            </div>
+          </div>
+          <div class="panel-footer">
+            <span id="proj-status">No file open</span>
+            <div style="display:flex; align-items:center;">
+              <span class="saved-msg" id="proj-saved-msg">Saved ✓</span>
+              <button class="btn-save" id="btn-save-proj" style="margin-left:8px;" disabled>Save (Ctrl+S)</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- PANEL 2: SYSTEM FILES -->
+        <div class="workspace-panel" id="panel-sys">
+          <div class="panel-toolbar">
+            <div class="panel-toolbar-left">
+              <span class="panel-title">System Explorer</span>
+              <button class="btn-canvas-toggle" data-origin="panel-sys">🎨 Canvas</button>
+            </div>
+            <button class="icon-btn" id="btn-close-sys">✕</button>
+          </div>
+          <div class="editor-area-wrapper">
+            <div class="panel-body">
+              <div class="explorer-sidebar" id="sys-sidebar">
+                <div class="explorer-sidebar-header">
+                  <button class="explorer-icon-btn muted" id="btn-sys-up" title="Up one level">⬆</button>
+                  <button class="explorer-icon-btn muted" id="btn-sys-home" title="Project Root">⌂</button>
+                  <div class="spacer"></div>
+                  <button class="explorer-sidebar-toggle" data-target="sys-sidebar" title="Collapse">◀</button>
+                  <button class="explorer-icon-btn" id="btn-sys-new-folder" title="New folder">📁+</button>
+                  <button class="explorer-icon-btn" id="btn-sys-new-file" title="New file">+</button>
+                </div>
+                <div id="sys-path-bar"></div>
+                <div class="explorer-file-list" id="sys-file-list"></div>
+              </div>
+              <div class="editor-main-col">
+                <div class="editor-toolbar" id="sys-editor-toolbar" style="display:none;"></div>
+                <div id="sys-monaco-container" style="display:none;"></div>
+                <div id="sys-monaco-placeholder">Explora los archivos del repositorio C++ / Lua<br>para editarlos directamente.</div>
+              </div>
+            </div>
+          </div>
+          <div class="panel-footer">
+            <span id="sys-status">No file open</span>
+            <div style="display:flex; align-items:center;">
+              <span class="saved-msg" id="sys-saved-msg">Saved ✓</span>
+              <button class="btn-save" id="btn-sys-save" style="margin-left:8px;" disabled>Save (Ctrl+S)</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- PANEL 3: ARCHITECTURE & AI DIRECTOR NODE CANVAS -->
+        <div class="workspace-panel" id="panel-canvas">
+          <div class="panel-toolbar">
+            <div class="panel-toolbar-left">
+              <span class="panel-title">Architecture &amp; Level Flow Canvas</span>
+            </div>
+            <button class="icon-btn" id="btn-close-canvas">✕</button>
+          </div>
+          <div id="canvas-container" class="open">
+            <div id="canvas-toolbar">
+              <button id="btn-canvas-node" title="Add entity/state node">+ Nodo</button>
+              <button id="btn-canvas-text" title="Add annotation">+ Texto</button>
+              <button id="btn-draw-mode" title="Toggle freehand sketch">✏️ Dibujar</button>
+              <input type="color" id="canvas-color" value="#F4FB26" title="Node / Brush color">
+              <button id="btn-canvas-delete" title="Delete selected">🗑️ Borrar</button>
+              <button id="btn-canvas-clear" title="Clear canvas">Limpiar</button>
+            </div>
+            <div id="canvas-wrapper">
+              <canvas id="mindMapCanvas"></canvas>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- COL 3: FLOATING WIDGETS BACKDROP -->
+      <div class="col" id="col-widgets-bg"></div>
+    </div>
+
+    <!-- FLOATING INSPECTOR & TASKS LAYER -->
+    <div id="floating-layer">
+
+      <!-- WIDGET 1: AI DIRECTOR & ENGINE INSPECTOR (replaces Spotify) -->
+      <div class="widget" id="widget-director" style="top:20px; right:15px;">
+        <div class="widget-handle">
+          <div class="hdot"></div><div class="hdot"></div><div class="hdot"></div>
+          <button class="widget-collapse-btn" data-widget="widget-director">▾</button>
+        </div>
+        <div class="widget-body">
+          <div class="widget-header">
+            <div class="widget-title">AI Director</div>
+            <span class="badge-phase" id="director-phase">BUILD_UP</span>
+          </div>
+
+          <div class="inspector-field">
+            <div class="field-row">
+              <span>Peak Threshold</span>
+              <span class="mono" id="val-peak">0.85</span>
+            </div>
+            <input type="range" id="slider-peak" min="0.1" max="1.0" step="0.05" value="0.85">
+          </div>
+
+          <div class="inspector-field">
+            <div class="field-row">
+              <span>Threat Budget</span>
+              <span class="mono" id="val-budget">100</span>
+            </div>
+            <input type="range" id="slider-budget" min="20" max="500" step="10" value="100">
+          </div>
+
+          <div class="inspector-field">
+            <div class="field-row">
+              <span>Acoustic Medium</span>
+            </div>
+            <select id="select-acoustic-medium" class="inspector-select">
+              <option value="vacuum">vacuum (0.00 ms)</option>
+              <option value="atmosphere">atmosphere (Ray Audio)</option>
+            </select>
+          </div>
+
+          <button class="btn-primary-full" id="btn-push-director">Sync to Engine</button>
+        </div>
+      </div>
+
+      <!-- WIDGET 2: ENGINE DEV TASKS -->
+      <div class="widget" id="widget-todo" style="top:270px; right:15px;">
+        <div class="widget-handle">
+          <div class="hdot"></div><div class="hdot"></div><div class="hdot"></div>
+          <button class="widget-collapse-btn" data-widget="widget-todo">▾</button>
+        </div>
+        <div class="widget-body">
+          <div class="widget-header">
+            <div class="widget-title">Dev Tasks</div>
+            <button class="btn-add" id="btn-add-todo">Add</button>
+          </div>
+          <div class="todo-add-row">
+            <input type="text" id="input-todo" placeholder="Next engine milestone...">
+          </div>
+          <div class="todo-list" id="todo-list"></div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- BOTTOM TERMINAL & BUILD DRAWER -->
+  <div id="terminal-drawer">
+    <div id="terminal-toggle-bar">
+      <div id="term-tabs">
+        <button class="term-tab-btn active" id="term-tab-terminal">Terminal</button>
+        <button class="term-tab-btn" id="term-tab-visual">Build &amp; Run</button>
+      </div>
+      <button id="term-collapse-btn">▲</button>
+    </div>
+    <div id="terminal-drawer-body">
+      <div id="terminal-view"><div id="xterm-container"></div></div>
+      <div id="visual-view">
+        <div id="visual-sidebar">
+          <div id="visual-breadcrumb"></div>
+          <div id="visual-file-list"></div>
+        </div>
+        <div id="visual-detail">
+          <span>Selecciona un script (.py, .sh, .lua) o ejecutable para lanzarlo.</span>
+          <span id="visual-detail-name" style="display:none;"></span>
+          <button id="btn-run-file" disabled>▶ Run</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Vendor Libraries (Local) -->
+<script src="./assets/vendor/fabric.min.js"></script>
+<script src="./assets/vendor/xterm.js"></script>
+<script src="./assets/vendor/xterm-addon-fit.js"></script>
+<script src="./assets/vendor/monaco-editor/min/vs/loader.js"></script>
+
+<!-- Modular App Scripts -->
+<script src="./js/utils.js"></script>
+<script src="./js/bridge.js"></script>
+<script src="./js/monaco.js"></script>
+<script src="./js/canvas.js"></script>
+<script src="./js/hierarchy.js"></script>
+<script src="./js/inspector.js"></script>
+<script src="./js/terminal.js"></script>
+<script src="./js/main.js"></script>
+
+</body>
+</html>

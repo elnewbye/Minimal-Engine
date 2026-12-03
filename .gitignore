@@ -1,7 +1,88 @@
-build/
+# =============================================================================
+#  .gitignore — Minimal-Engine
+#  Vive en la RAÍZ del repositorio (carpeta Minimal-Engine/). El código está en src/.
+#  Regla: se versiona SOLO lo que escribes tú. Lo que se puede regenerar, no.
+# =============================================================================
+
+# ---------- Compilación del juego (Makefile de src/) ----------
+/src/build/
+/src/mEngine
+/src/mEngine-debug
+/src/mEngine.exe
+/src/mEngine-debug.exe
+/src/crowbar
 *.o
-*.exe
-*.out
+*.d
+*.a
+*.so
+*.so.*
+*.gch
+*.pch
+
+# ---------- Jolt / SoLoud / raylib: SOLO sus compilados (el código fuente no se ignora) ----------
+**/third_party/**/Build/*/
+**/third_party/**/build/
+**/third_party/**/CMakeFiles/
+**/third_party/**/CMakeCache.txt
+**/third_party/**/cmake_install.cmake
+**/third_party/**/CTestTestfile.cmake
+**/third_party/**/compile_commands.json
+**/third_party/**/_deps/
+**/third_party/**/Testing/
+
+# ---------- Editor web (mEngine-editor) y Tauri (src-tauri) ----------
+node_modules/
+**/mEngine-editor/dist/
+**/mEngine-editor/.vite/
+**/src-tauri/target/
+**/src-tauri/gen/
+**/src-tauri/WixTools/
 *.log
-.idea/
+npm-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# ---------- IDE / herramientas de código ----------
 .vscode/
+.idea/
+.cache/
+.clangd/
+.ccls-cache/
+compile_commands.json
+*.code-workspace
+*.swp
+*.swo
+*~
+.#*
+.vs/
+
+# ---------- Sistema operativo ----------
+.DS_Store
+._*
+Thumbs.db
+desktop.ini
+.directory
+.Trash-*
+
+# ---------- Depuración y perfilado ----------
+# (volcados de memoria: solo en la carpeta desde donde se ejecuta el juego; 'core' a secas
+#  ignoraría también la carpeta engine/core/)
+/src/core
+/src/core.*
+/src/vgcore.*
+*.dmp
+gmon.out
+perf.data
+perf.data.*
+callgrind.out.*
+cachegrind.out.*
+massif.out.*
+*.tmp
+*.bak
+*.orig
+*.rej
+
+# ---------- Archivos locales del juego (descomenta lo que aplique) ----------
+# saves/
+# *.sav
+*.zip
