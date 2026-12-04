@@ -6,6 +6,7 @@
 #include <cstring>
 #include <cctype>
 
+// Removes leading and trailing whitespace in place and returns the trimmed pointer.
 static char* Trim(char* s) {
     while (*s && isspace((unsigned char)*s)) s++;
     char* end = s + strlen(s);
@@ -13,10 +14,12 @@ static char* Trim(char* s) {
     return s;
 }
 
+// Checks whether a trimmed line is empty or starts with '#' or '//'.
 static inline bool IsCommentOrEmpty(const char* line) {
     return line[0] == '\0' || line[0] == '#' || (line[0] == '/' && line[1] == '/');
 }
 
+// Allocates a copy of a C string inside the persistent memory arena.
 static const char* ArenaStrdup(const char* src) {
     size_t len = strlen(src) + 1;
     char* dst = g_PersistentArena.PushArray<char>(len);
@@ -24,6 +27,7 @@ static const char* ArenaStrdup(const char* src) {
     return dst ? dst : "";
 }
 
+// Parses key-value settings from a text file into a structure-of-arrays table.
 SettingsTable Settings_Load(const char* filePath) {
     SettingsTable tbl{};
     FILE* f = fopen(filePath, "r");
@@ -34,7 +38,7 @@ SettingsTable Settings_Load(const char* filePath) {
 
     char line[512];
 
-    // Pasada 1: Contar cuántos parámetros válidos tiene el archivo
+    // Pass 1: Count valid entries to allocate exact array sizes
     int count = 0;
     while (fgets(line, sizeof(line), f)) {
         if (!IsCommentOrEmpty(Trim(line))) count++;
@@ -44,13 +48,13 @@ SettingsTable Settings_Load(const char* filePath) {
         return tbl;
     }
 
-    // Reservar exactamente N espacios en g_PersistentArena
+    // Allocate parallel arrays in g_PersistentArena
     tbl.count   = count;
     tbl.keys    = g_PersistentArena.PushArray<const char*>(count);
     tbl.floats  = g_PersistentArena.PushArray<float>(count);
     tbl.strings = g_PersistentArena.PushArray<const char*>(count);
 
-    // Pasada 2: Parsear y asignar cada parámetro
+    // Pass 2: Parse each entry and fill keys, floats, and strings
     rewind(f);
     int i = 0;
     while (fgets(line, sizeof(line), f) && i < count) {
@@ -78,10 +82,12 @@ SettingsTable Settings_Load(const char* filePath) {
     return tbl;
 }
 
+// Returns the float setting at index, or fallback if out of bounds.
 float Settings_GetFloat(const SettingsTable& tbl, int index, float fallback) {
     return (index >= 0 && index < tbl.count) ? tbl.floats[index] : fallback;
 }
 
+// Returns the float setting matching key, or fallback if not found.
 float Settings_GetFloat(const SettingsTable& tbl, const char* key, float fallback) {
     for (int i = 0; i < tbl.count; i++) {
         if (tbl.keys[i][0] != '\0' && strcmp(tbl.keys[i], key) == 0) {
@@ -91,10 +97,12 @@ float Settings_GetFloat(const SettingsTable& tbl, const char* key, float fallbac
     return fallback;
 }
 
+// Returns the string setting at index, or fallback if out of bounds.
 const char* Settings_GetString(const SettingsTable& tbl, int index, const char* fallback) {
     return (index >= 0 && index < tbl.count) ? tbl.strings[index] : fallback;
 }
 
+// Returns the string setting matching key, or fallback if not found.
 const char* Settings_GetString(const SettingsTable& tbl, const char* key, const char* fallback) {
     for (int i = 0; i < tbl.count; i++) {
         if (tbl.keys[i][0] != '\0' && strcmp(tbl.keys[i], key) == 0) {

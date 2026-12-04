@@ -391,8 +391,8 @@ PhysicsWorld::PhysicsWorld() : jolt(std::make_unique<JoltState>()) {
     jolt->jobSystem = std::make_unique<JobSystemThreadPool>(cMaxPhysicsJobs, cMaxPhysicsBarriers, threads);
 
     const uint cNumBodyMutexes = 0;
-    const uint cMaxBodyPairs = 16384;
-    const uint cMaxContactConstraints = 8192;
+    const uint cMaxBodyPairs = 65536;
+    const uint cMaxContactConstraints = 20480;
 
     jolt->system.Init(kMaxJoltBodies, cNumBodyMutexes, cMaxBodyPairs, cMaxContactConstraints,
                       jolt->bpLayerInterface, jolt->objVsBpFilter, jolt->objPairFilter);
@@ -527,7 +527,7 @@ void PhysicsWorld::DestroyBody(BodyHandle handle) {
     }
 
     auto& bi = jolt->system.GetBodyInterface();
-    bi.RemoveBody(jid);
+    if (bi.IsAdded(jid)) bi.RemoveBody(jid);
     bi.DestroyBody(jid);
 
     slot.alive = false;
@@ -585,17 +585,24 @@ void PhysicsWorld::ClearAll() {
     }
     jolt->freeCharacterSlots.clear();
 
+    // Borrado por lotes: mucho mas rapido que RemoveBody/DestroyBody uno a uno.
     auto& bi = jolt->system.GetBodyInterface();
+    std::vector<BodyID> toRemove;
+    std::vector<BodyID> toDestroy;
+    toRemove.reserve(jolt->bodySlots.size());
+    toDestroy.reserve(jolt->bodySlots.size());
     for (uint32_t i = 0; i < (uint32_t)jolt->bodySlots.size(); ++i) {
         BodySlot& slot = jolt->bodySlots[i];
         if (slot.alive && !slot.joltId.IsInvalid()) {
-            bi.RemoveBody(slot.joltId);
-            bi.DestroyBody(slot.joltId);
+            if (bi.IsAdded(slot.joltId)) toRemove.push_back(slot.joltId);
+            toDestroy.push_back(slot.joltId);
             slot.alive = false;
             slot.joltId = BodyID();
             slot.generation++;
         }
     }
+    if (!toRemove.empty())  bi.RemoveBodies(toRemove.data(),  (int)toRemove.size());
+    if (!toDestroy.empty()) bi.DestroyBodies(toDestroy.data(), (int)toDestroy.size());
     std::fill(jolt->joltIdxToSlot.begin(), jolt->joltIdxToSlot.end(), UINT32_MAX);
     jolt->freeBodySlots.clear();
     for (uint32_t i = 0; i < (uint32_t)jolt->bodySlots.size(); ++i) {

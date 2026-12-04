@@ -1,5 +1,5 @@
 #pragma once
-
+// Optimizations
 #include <cstdint>
 #include <cstddef>
 #include <cstring>
@@ -7,11 +7,11 @@
 #include <cassert>
 
 // ============================================================================
-// 1. DETECCIÓN DE HARDWARE Y MACROS DE COMPILADOR
+// 1. HARDWARE DETECTION AND COMPILER MACROS
 // ============================================================================
 #if defined(__SSE4_2__) || (defined(_MSC_VER) && (defined(_M_X64) || _M_IX86_FP >= 2))
     #define FC_HAS_SSE 1
-    #include <nmmintrin.h> // Incluye SSE, SSE2, SSE3, SSSE3 y SSE4.2
+    #include <nmmintrin.h> // Includes SSE, SSE2, SSE3, SSSE3, and SSE4.2
 #else
     #define FC_HAS_SSE 0
 #endif
@@ -32,17 +32,17 @@
     #define FC_UNLIKELY
 #endif
 
-// Alineación estricta a línea de caché de 64 bytes (Celeron N4000 / x86 / ARM)
+// Strict 64-byte cache-line alignment (Celeron N4000 / x86 / ARM)
 #define FC_CACHE_LINE 64
 #define FC_ALIGNED alignas(FC_CACHE_LINE)
 
 namespace fc {
 
 // ============================================================================
-// 2. ARENA DE MEMORIA ESTÁTICA (ZERO-MALLOC EN RUNTIME)
+// 2. STATIC MEMORY ARENA (ZERO-MALLOC AT RUNTIME)
 // ============================================================================
-// Pide memoria una sola vez al iniciar y reparte bloques alineados a caché.
-// Reset() limpia toda la arena temporal en O(1) (1 instrucción) cada frame.
+// Requests memory once on startup and hands out cache-aligned blocks.
+// Reset() clears the scratch arena in O(1) (single instruction) every frame.
 struct MemoryArena {
     uint8_t* buffer   = nullptr;
     size_t   capacity = 0;
@@ -56,13 +56,13 @@ struct MemoryArena {
 
     template <typename T>
     T* PushArray(size_t count, size_t alignment = FC_CACHE_LINE) {
-        assert(buffer != nullptr && "MemoryArena no inicializada");
+        assert(buffer != nullptr && "MemoryArena is not initialized");
         uintptr_t currentAddr = reinterpret_cast<uintptr_t>(buffer + offset);
         uintptr_t alignedAddr = (currentAddr + (alignment - 1)) & ~(alignment - 1);
         size_t    padding     = alignedAddr - currentAddr;
         size_t    totalBytes  = padding + sizeof(T) * count;
 
-        assert(offset + totalBytes <= capacity && "MemoryArena sin espacio");
+        assert(offset + totalBytes <= capacity && "MemoryArena is out of space");
         offset += totalBytes;
 
         T* ptr = reinterpret_cast<T*>(alignedAddr);
@@ -75,13 +75,13 @@ struct MemoryArena {
 };
 
 // ============================================================================
-// 3. ÁNGULOS DE 16 BITS (uint16_t) Y TABLAS LUT EN CACHÉ L1 (2 KB TOTAL)
+// 3. 16-BIT ANGLES (uint16_t) AND L1-CACHED LUT TABLES (2 KB TOTAL)
 // ============================================================================
-// 0 = 0°, 16384 = 90°, 32768 = 180°, 49152 = 270°, 65536 -> wrap automático a 0.
+// 0 = 0 deg, 16384 = 90 deg, 32768 = 180 deg, 49152 = 270 deg, 65536 -> wraps cleanly to 0.
 using Angle16 = uint16_t;
 
-constexpr float PI_F     = 3.14159265358979323846f;
-constexpr float TWO_PI_F = 6.28318530717958647692f;
+constexpr float PI_F       = 3.14159265358979323846f;
+constexpr float TWO_PI_F   = 6.28318530717958647692f;
 constexpr float RAD_TO_A16 = 65536.0f / TWO_PI_F;
 constexpr float A16_TO_RAD = TWO_PI_F / 65536.0f;
 
@@ -93,28 +93,28 @@ FC_FORCEINLINE float Angle16ToRad(Angle16 a) {
     return static_cast<float>(a) * A16_TO_RAD;
 }
 
-// Tabla de 256 entradas = 1 KB exacto (cabe entera en L1 junto con cos)
+// 256-entry table = 1 KB exact (fits in L1 alongside cosine)
 struct FC_ALIGNED TrigLUT {
     float sinTable[256];
 
     constexpr TrigLUT() : sinTable{} {
-        // Inicialización en tiempo de compilación (cero costo al arrancar)
+        // Compile-time initialization (zero startup cost)
         for (int i = 0; i < 256; ++i) {
-            // Aproximación polinómica de Bhaskara / Taylor en constexpr
+            // Polynomial approximation in constexpr
             float x = (static_cast<float>(i) / 256.0f) * TWO_PI_F;
-            // Reducción a [-PI, PI]
+            // Wrap to [-PI, PI]
             if (x > PI_F) x -= TWO_PI_F;
             float x2 = x * x;
             sinTable[i] = x * (1.0f - x2 * (0.16666667f - x2 * (0.00833333f - x2 * 0.00019841f)));
         }
     }
 
-    // 1 desplazamiento de bits + 1 lectura en L1 (~1 ciclo de reloj)
+    // 1 bit shift + 1 L1 cache read (~1 clock cycle)
     FC_FORCEINLINE float Sin(Angle16 a) const {
         return sinTable[a >> 8];
     }
 
-    // Sumar 16384 (90 grados) desborda limpiamente en uint16_t sin ifs ni fmod
+    // Adding 16384 (90 degrees) wraps naturally in uint16_t without branches or fmod
     FC_FORCEINLINE float Cos(Angle16 a) const {
         return sinTable[static_cast<Angle16>(a + 16384u) >> 8];
     }
@@ -123,7 +123,7 @@ struct FC_ALIGNED TrigLUT {
 inline constexpr TrigLUT LUT{};
 
 // ============================================================================
-// 4. PRIMITIVAS SIN RAMAS (BRANCHLESS) Y PUNTO FIJO Q8.8
+// 4. BRANCHLESS PRIMITIVES AND Q8.8 FIXED POINT
 // ============================================================================
 FC_FORCEINLINE float Clamp(float v, float lo, float hi) {
     v = v < lo ? lo : v;
@@ -131,31 +131,31 @@ FC_FORCEINLINE float Clamp(float v, float lo, float hi) {
 }
 
 FC_FORCEINLINE float Select(bool cond, float ifTrue, float ifFalse) {
-    // El compilador emite CMOV / instrucciones vectoriales sin saltar
+    // Compiles to CMOV / vector select instructions without branching
     return cond ? ifTrue : ifFalse;
 }
 
-// Wrap circular ultra rápido para tamaños potencia de 2 (ej. 1024 -> mask = 1023)
+// Fast circular wrap for power-of-two sizes (e.g., 1024 -> mask = 1023)
 FC_FORCEINLINE uint32_t WrapPow2(uint32_t index, uint32_t mask) {
     return (index + 1u) & mask;
 }
 
-// Punto fijo Q8.8 (int16_t) para compactar posiciones relativas/partículas a 6 bytes
+// Q8.8 fixed point (int16_t) to pack relative positions/particles into compact values
 using Fixed8 = int16_t;
 FC_FORCEINLINE Fixed8 FloatToFixed8(float v) { return static_cast<Fixed8>(v * 256.0f); }
 FC_FORCEINLINE float  Fixed8ToFloat(Fixed8 f) { return static_cast<float>(f) * (1.0f / 256.0f); }
 
 // ============================================================================
-// 5. MATEMÁTICA SSE4.2 CON FALLBACK PORTABLE
+// 5. SSE4.2 MATH WITH PORTABLE FALLBACK
 // ============================================================================
 
-// Raíz cuadrada inversa ultrarrápida (1 ciclo en hardware con paso Newton-Raphson)
+// Fast inverse square root with one Newton-Raphson refinement step
 FC_FORCEINLINE float FastInvSqrt(float x) {
 #if FC_HAS_SSE
     __m128 vx   = _mm_set_ss(x);
     __m128 half = _mm_mul_ss(_mm_set_ss(0.5f), vx);
     __m128 est  = _mm_rsqrt_ss(vx);
-    // 1 iteración de Newton-Raphson para subir precisión de 12 bits a ~23 bits
+    // One Newton-Raphson iteration to improve precision from ~12 bits to ~23 bits
     __m128 nr   = _mm_mul_ss(est, _mm_sub_ss(_mm_set_ss(1.5f), _mm_mul_ss(half, _mm_mul_ss(est, est))));
     return _mm_cvtss_f32(nr);
 #else
@@ -163,7 +163,7 @@ FC_FORCEINLINE float FastInvSqrt(float x) {
 #endif
 }
 
-// Normaliza un vector 3D sin divisiones pesadas
+// Normalizes a 3D vector without heavy divisions
 FC_FORCEINLINE void FastNormalize3(float& x, float& y, float& z) {
     float lenSq = x * x + y * y + z * z;
     if (lenSq > 1e-8f) FC_LIKELY {
@@ -174,8 +174,8 @@ FC_FORCEINLINE void FastNormalize3(float& x, float& y, float& z) {
     }
 }
 
-// Integración Euler SoA de 4 entidades simultáneas: pos[i..i+3] += vel[i..i+3] * dt
-// NOTA: 'count' debe ser múltiplo de 4 (rellenar arrays con padding a múltiplo de 4)
+// SoA Euler integration for 4 entities at a time: pos[i..i+3] += vel[i..i+3] * dt
+// NOTE: 'count' must be a multiple of 4 (pad arrays to a multiple of 4)
 inline void IntegratePositionsSoA(
     float* FC_RESTRICT posX, float* FC_RESTRICT posY, float* FC_RESTRICT posZ,
     const float* FC_RESTRICT velX, const float* FC_RESTRICT velY, const float* FC_RESTRICT velZ,
@@ -206,9 +206,9 @@ inline void IntegratePositionsSoA(
 }
 
 // ============================================================================
-// 6. FRUSTUM CULLING RÁPIDO (DESCARTA OBJETOS DETRÁS O LEJOS DE CÁMARA)
+// 6. FAST FRUSTUM / CONE CULLING (SKIPS OBJECTS BEHIND OR FAR FROM CAMERA)
 // ============================================================================
-// Evita calcular matrices de renderizado para escombros/partículas fuera de vista.
+// Avoids transform/draw work for debris or particles outside the view cone.
 FC_FORCEINLINE bool IsSphereInCone(
     float objX, float objY, float objZ, float radius,
     float camX, float camY, float camZ,
@@ -222,11 +222,11 @@ FC_FORCEINLINE bool IsSphereInCone(
     float distSq = dx * dx + dy * dy + dz * dz;
     if (distSq > maxDistSq) return false;
 
-    // Proyección sobre el eje delantero de la cámara
+    // Project onto the camera forward axis
     float forwardProj = dx * fwdX + dy * fwdY + dz * fwdZ;
     if (forwardProj < -radius) return false;
 
-    // Comprobación rápida de cono sin trigonometría
+    // Quick cone check without trigonometry
     float rhs = forwardProj + radius;
     return (rhs * rhs) >= (distSq * cosHalfFov * cosHalfFov);
 }

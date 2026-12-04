@@ -79,7 +79,8 @@ uint32_t PhysicsKit_CreateMeshBody(
     const float *vertices,
     size_t vertexCount,
     const uint32_t *indices,
-    size_t indexCount
+    size_t indexCount,
+    bool allowBoxFallback = true   // false: devuelve 0 si la malla no se puede crear
 );
 bool     PhysicsKit_DestroyBody(uint32_t bodyId);
 bool     PhysicsKit_SetActive(uint32_t bodyId, bool active);
@@ -101,6 +102,9 @@ bool           PhysicsKit_PointInSensor(PhysVec3 point, uint32_t &outOwnerId);
 
 // Avance de simulación
 void PhysicsKit_Step(float dt);
+
+// Reorganiza el broadphase. Llamar tras crear mucha geometría estática (nivel, meshes).
+void PhysicsKit_OptimizeBroadPhase();
 
 size_t               PhysicsKit_Count();
 const PhysBodyState *PhysicsKit_Get(size_t index);

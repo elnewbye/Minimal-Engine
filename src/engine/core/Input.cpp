@@ -7,6 +7,7 @@
 static constexpr int MAX_ACTIONS = 64;
 static constexpr int MAX_PADS    = 4;
 
+// Logical action entry storing hardware bindings and current-frame state.
 struct InputAction {
     char      name[32];
     InputKind kind;
@@ -19,7 +20,8 @@ struct InputAction {
     bool      padIsTrigger;
 
     float     value;
-    bool      active;
+    bool      active;  // True while held or active above threshold
+    bool      pressed; // True only on the frame the action transitions to pressed
 };
 
 static InputAction s_actions[MAX_ACTIONS];
@@ -29,9 +31,10 @@ static float       s_triggerDeadzone = -0.9f;
 static char        s_cfgPath[256]    = "Configs/input.cfg";
 
 //----------------------------------------------------------------------------------
-// Helpers internos
+// Internal helpers
 //----------------------------------------------------------------------------------
 
+// Reads an analog stick axis with radial/axial deadzone and linear rescaling.
 static float ReadStick(int pad, int axis) {
     float v = GetGamepadAxisMovement(pad, axis);
     float a = fabsf(v);
@@ -39,35 +42,41 @@ static float ReadStick(int pad, int axis) {
     return copysignf((a - s_stickDeadzone) / (1.0f - s_stickDeadzone), v);
 }
 
+// Reads a trigger axis and normalizes it into [0.0, 1.0] past the configured threshold.
 static float ReadTrigger(int pad, int axis) {
     float raw = GetGamepadAxisMovement(pad, axis);
     if (raw < s_triggerDeadzone) return 0.0f;
     return Clamp((raw - s_triggerDeadzone) / (1.0f - s_triggerDeadzone), 0.0f, 1.0f);
 }
 
+// Evaluates a keyboard key either as a single-frame press or held state.
 static bool KeyOn(int code, bool pressed) {
     if (code <= 0) return false;
     return pressed ? IsKeyPressed(code) : IsKeyDown(code);
 }
 
+// Evaluates a mouse button either as a single-frame press or held state.
 static bool MouseOn(int btn, bool pressed) {
     if (btn < 0) return false;
     return pressed ? IsMouseButtonPressed(btn) : IsMouseButtonDown(btn);
 }
 
+// Evaluates a gamepad button either as a single-frame press or held state.
 static bool PadBtnOn(int pad, int btn, bool pressed) {
     if (pad < 0 || btn < 0) return false;
     return pressed ? IsGamepadButtonPressed(pad, btn) : IsGamepadButtonDown(pad, btn);
 }
 
 //----------------------------------------------------------------------------------
-// Registro y bindings genéricos en memoria
+// Action registration and in-memory bindings
 //----------------------------------------------------------------------------------
 
+// Clears all defined actions.
 void Input_Clear() {
     s_actionCount = 0;
 }
 
+// Returns the index of a registered action by name, or -1 if not found.
 int Input_Find(const char *name) {
     if (!name) return -1;
     for (int i = 0; i < s_actionCount; i++) {
@@ -76,6 +85,7 @@ int Input_Find(const char *name) {
     return -1;
 }
 
+// Defines a new action or resets an existing one with the same name.
 int Input_Define(const char *name, InputKind kind) {
     int id = Input_Find(name);
     if (id < 0) {
@@ -95,24 +105,28 @@ int Input_Define(const char *name, InputKind kind) {
     return id;
 }
 
+// Assigns positive and optional negative keyboard keys to an action.
 void Input_BindKey(int id, int posKey, int negKey) {
     if (id < 0 || id >= s_actionCount) return;
     s_actions[id].keyPos = posKey;
     s_actions[id].keyNeg = negKey;
 }
 
+// Assigns positive and optional negative mouse buttons to an action.
 void Input_BindMouse(int id, int posBtn, int negBtn) {
     if (id < 0 || id >= s_actionCount) return;
     s_actions[id].mousePos = posBtn;
     s_actions[id].mouseNeg = negBtn;
 }
 
+// Assigns positive and optional negative gamepad buttons to an action.
 void Input_BindPadButton(int id, int posBtn, int negBtn) {
     if (id < 0 || id >= s_actionCount) return;
     s_actions[id].padBtnPos = posBtn;
     s_actions[id].padBtnNeg = negBtn;
 }
 
+// Assigns a gamepad analog axis or trigger to an action.
 void Input_BindPadAxis(int id, int axis, float scale, bool isTrigger) {
     if (id < 0 || id >= s_actionCount) return;
     s_actions[id].padAxis      = axis;
@@ -120,6 +134,7 @@ void Input_BindPadAxis(int id, int axis, float scale, bool isTrigger) {
     s_actions[id].padIsTrigger = isTrigger;
 }
 
+// Updates global input tuning parameters (such as deadzones).
 void Input_SetParam(const char *param, float value) {
     if (!param) return;
     if (strcmp(param, "stick_deadzone")   == 0) s_stickDeadzone   = Clamp(value, 0.0f, 0.95f);
@@ -127,9 +142,10 @@ void Input_SetParam(const char *param, float value) {
 }
 
 //----------------------------------------------------------------------------------
-// Persistencia en disco (Configs/input.cfg)
+// Disk persistence (Configs/input.cfg)
 //----------------------------------------------------------------------------------
 
+// Writes deadzone parameters and action bindings to a plain-text config file.
 bool Input_Save(const char *cfgPath) {
     if (cfgPath && cfgPath[0] != '\0') {
         strncpy(s_cfgPath, cfgPath, sizeof(s_cfgPath) - 1);
@@ -138,7 +154,7 @@ bool Input_Save(const char *cfgPath) {
 
     FILE *f = fopen(s_cfgPath, "w");
     if (!f) {
-        TraceLog(LOG_ERROR, "[input] no se pudo guardar %s", s_cfgPath);
+        TraceLog(LOG_ERROR, "[input] failed to save %s", s_cfgPath);
         return false;
     }
 
@@ -156,10 +172,11 @@ bool Input_Save(const char *cfgPath) {
     }
 
     fclose(f);
-    TraceLog(LOG_INFO, "[input] guardado en %s (%d acciones)", s_cfgPath, s_actionCount);
+    TraceLog(LOG_INFO, "[input] saved to %s (%d actions)", s_cfgPath, s_actionCount);
     return true;
 }
 
+// Loads deadzone parameters and action bindings from a plain-text config file.
 bool Input_Load(const char *cfgPath) {
     if (cfgPath && cfgPath[0] != '\0') {
         strncpy(s_cfgPath, cfgPath, sizeof(s_cfgPath) - 1);
@@ -199,20 +216,24 @@ bool Input_Load(const char *cfgPath) {
     }
 
     fclose(f);
-    TraceLog(LOG_INFO, "[input] cargado desde %s (%d acciones)", s_cfgPath, s_actionCount);
+    TraceLog(LOG_INFO, "[input] loaded from %s (%d actions)", s_cfgPath, s_actionCount);
     return s_actionCount > 0;
 }
 
 //----------------------------------------------------------------------------------
-// Evaluación por frame y consultas
+// Per-frame evaluation and state queries
 //----------------------------------------------------------------------------------
 
+// Polls all registered actions for the current frame.
 void Input_Update() {
     int pad = InputGamepadId();
 
     for (int i = 0; i < s_actionCount; i++) {
         InputAction &A = s_actions[i];
-        bool pressOnly = (A.kind == INPUT_PRESS);
+
+        A.pressed = KeyOn(A.keyPos, true)
+                 || MouseOn(A.mousePos, true)
+                 || PadBtnOn(pad, A.padBtnPos, true);
 
         if (A.kind == INPUT_AXIS) {
             float v = ((float)KeyOn(A.keyPos, false)   - (float)KeyOn(A.keyNeg, false))
@@ -231,23 +252,51 @@ void Input_Update() {
             A.value  = Clamp(v, -1.0f, 1.0f);
             A.active = (fabsf(A.value) > 0.001f);
         } else {
-            bool on = KeyOn(A.keyPos, pressOnly)
-                   || MouseOn(A.mousePos, pressOnly)
-                   || PadBtnOn(pad, A.padBtnPos, pressOnly);
+            bool on = KeyOn(A.keyPos, false)
+                   || MouseOn(A.mousePos, false)
+                   || PadBtnOn(pad, A.padBtnPos, false);
             A.active = on;
             A.value  = on ? 1.0f : 0.0f;
         }
     }
 }
 
-float   Input_Axis(const char *name)    { int id = Input_Find(name); return (id >= 0) ? s_actions[id].value  : 0.0f; }
-bool    Input_Down(const char *name)    { int id = Input_Find(name); return (id >= 0) ? s_actions[id].active : false; }
-bool    Input_Pressed(const char *name) { int id = Input_Find(name); return (id >= 0) ? s_actions[id].active : false; }
-Vector2 Input_MouseDelta()              { return GetMouseDelta(); }
+// Returns the current-frame axis value for a named action.
+float Input_Axis(const char *name) {
+    int id = Input_Find(name);
+    return (id >= 0) ? s_actions[id].value : 0.0f;
+}
 
+// Returns true while the named action is held/active.
+bool Input_Down(const char *name) {
+    int id = Input_Find(name);
+    return (id >= 0) ? s_actions[id].active : false;
+}
+
+// Returns true only on the frame the named action was newly pressed.
+bool Input_Pressed(const char *name) {
+    int id = Input_Find(name);
+    return (id >= 0) ? s_actions[id].pressed : false;
+}
+
+// Returns per-frame mouse delta in pixels.
+Vector2 Input_MouseDelta() {
+    return GetMouseDelta();
+}
+
+// Returns the first available gamepad slot index, or -1 if none is connected.
 int InputGamepadId() {
     for (int i = 0; i < MAX_PADS; i++) if (IsGamepadAvailable(i)) return i;
     return -1;
 }
-bool        InputGamepadConnected() { return InputGamepadId() >= 0; }
-const char *InputInputName()        { int p = InputGamepadId(); return (p >= 0) ? GetGamepadName(p) : "Teclado + Mouse"; }
+
+// Returns true if at least one gamepad is connected.
+bool InputGamepadConnected() {
+    return InputGamepadId() >= 0;
+}
+
+// Returns the active gamepad name, or a fallback label when using keyboard and mouse.
+const char *InputInputName() {
+    int p = InputGamepadId();
+    return (p >= 0) ? GetGamepadName(p) : "Keyboard + Mouse";
+}

@@ -49,11 +49,19 @@ void SyncFromPhysics(ActorState &a) {
 
 void SyncToWorldAndPhysics(ActorState &a) {
     if (a.desc.physBodyId != 0) {
-        PhysicsKit_SetTransform(
-            a.desc.physBodyId,
-            { a.pos.x, a.pos.y, a.pos.z },
-            { a.pitch * RAD_TO_DEG, a.yaw * RAD_TO_DEG, 0.0f }
-        );
+        if (a.desc.kind == ActorKind::Player) {
+            PhysicsKit_SetTransform(
+                a.desc.physBodyId,
+                { a.pos.x, a.pos.y, a.pos.z },
+                { 0.0f, 0.0f, 0.0f }
+            );
+        } else {
+            PhysicsKit_SetTransform(
+                a.desc.physBodyId,
+                { a.pos.x, a.pos.y, a.pos.z },
+                { a.pitch * RAD_TO_DEG, a.yaw * RAD_TO_DEG, 0.0f }
+            );
+        }
         PhysicsKit_SetLinearVelocity(a.desc.physBodyId, { a.vel.x, a.vel.y, a.vel.z });
     }
     if (a.desc.worldPieceId != 0) {
@@ -66,24 +74,55 @@ void UpdatePlayer(ActorState &a, float dt) {
     a.yaw   += a.input.turnYaw * a.desc.turnSpeed * dt;
     a.pitch  = std::clamp(a.pitch + a.input.turnPitch * a.desc.turnSpeed * dt, -1.4f, 1.4f);
 
+    float f = dt * 144.0f;
+
     float fx = std::sin(a.yaw);
     float fz = -std::cos(a.yaw);
     float rx = std::cos(a.yaw);
     float rz = std::sin(a.yaw);
 
-    float speed = a.desc.moveSpeed * (a.input.boost ? a.desc.boostMult : 1.0f);
-    float wishX = (fx * a.input.moveForward + rx * a.input.moveRight) * speed;
-    float wishZ = (fz * a.input.moveForward + rz * a.input.moveRight) * speed;
+    float wishX = fx * a.input.moveForward + rx * a.input.moveRight;
+    float wishZ = fz * a.input.moveForward + rz * a.input.moveRight;
+    float wishLen = std::sqrt(wishX * wishX + wishZ * wishZ);
+    if (wishLen > 1.0f) {
+        wishX /= wishLen;
+        wishZ /= wishLen;
+    }
 
-    a.vel.x = wishX;
-    a.vel.z = wishZ;
+    if (a.desc.physBodyId != 0) {
+        float probeDist = a.desc.drawSize.y * 0.5f + 0.50f;
+        PhysRaycastHit hit = PhysicsKit_Raycast(
+            { a.pos.x, a.pos.y, a.pos.z },
+            { 0.0f, -1.0f, 0.0f },
+            probeDist
+        );
+        bool rayGrounded = hit.hit && (hit.bodyId != a.desc.physBodyId);
+        bool velGrounded = std::fabs(a.vel.y) <= 0.35f;
+        a.grounded = rayGrounded || velGrounded;
+    }
+
+    float baseFriction = a.grounded ? 0.86f : 0.992f;
+    float friction = std::pow(baseFriction, f);
+    a.vel.x *= friction;
+    a.vel.z *= friction;
+
+    float maxSpeed = a.desc.moveSpeed * (a.input.boost ? a.desc.boostMult : 1.0f);
+    float maxAccel = a.grounded ? 95.0f : 18.0f;
+
+    float currentProjSpeed = a.vel.x * wishX + a.vel.z * wishZ;
+    float addSpeed = std::clamp(maxSpeed - currentProjSpeed, 0.0f, maxAccel * dt);
+    a.vel.x += wishX * addSpeed;
+    a.vel.z += wishZ * addSpeed;
 
     if (a.desc.physBodyId == 0) {
+        if (!a.grounded) {
+            float grav = (a.vel.y < 0.0f) ? 34.0f : 22.0f;
+            a.vel.y -= grav * dt;
+        }
         if (a.input.jump && a.grounded) {
             a.vel.y = a.desc.jumpSpeed;
             a.grounded = false;
         }
-        a.vel.y += -18.0f * dt;
         a.pos.x += a.vel.x * dt;
         a.pos.y += a.vel.y * dt;
         a.pos.z += a.vel.z * dt;
@@ -94,9 +133,13 @@ void UpdatePlayer(ActorState &a, float dt) {
             a.vel.y = 0.0f;
             a.grounded = true;
         }
-    } else if (a.input.jump && a.grounded) {
-        PhysicsKit_ApplyImpulse(a.desc.physBodyId, { 0.0f, a.desc.jumpSpeed * 10.0f, 0.0f });
-        a.grounded = false;
+    } else {
+        if (a.input.jump && a.grounded && a.vel.y <= 2.5f) {
+            a.vel.y = a.desc.jumpSpeed;
+            a.grounded = false;
+        } else if (!a.grounded && a.vel.y < 0.0f) {
+            a.vel.y += -14.0f * dt;
+        }
     }
 }
 

@@ -4,9 +4,7 @@
 #include <cmath>
 #include <string>
 #include <unordered_map>
-#pragma once
-#include <raylib.h>
-#include <raymath.h>
+#include <vector>
 
 namespace {
 
@@ -74,6 +72,60 @@ static void ApplyModelSurface(Model &m, Texture2D tex, Color tint, Shader sh) {
         }
         m.materials[i].maps[MATERIAL_MAP_DIFFUSE].color = tint;
     }
+}
+
+struct WireSeg { float ax, ay, az, bx, by, bz; };
+static std::vector<WireSeg> s_wireSphere;    // radio 1, centrado en el origen
+static std::vector<WireSeg> s_wireCylinder;  // radio 1, altura 1, y en [-0.5, 0.5]
+
+static void BuildWireData() {
+    const float kTwoPi = 6.28318530718f;
+    const int   segs   = 16;
+
+    auto ringY = [&](std::vector<WireSeg> &v, float y, float r) {
+        for (int i = 0; i < segs; i++) {
+            float a0 = kTwoPi * (float)i / segs, a1 = kTwoPi * (float)(i + 1) / segs;
+            v.push_back({ cosf(a0) * r, y, sinf(a0) * r, cosf(a1) * r, y, sinf(a1) * r });
+        }
+    };
+    auto ringXY = [&](std::vector<WireSeg> &v) {
+        for (int i = 0; i < segs; i++) {
+            float a0 = kTwoPi * (float)i / segs, a1 = kTwoPi * (float)(i + 1) / segs;
+            v.push_back({ cosf(a0), sinf(a0), 0.0f, cosf(a1), sinf(a1), 0.0f });
+        }
+    };
+    auto ringYZ = [&](std::vector<WireSeg> &v) {
+        for (int i = 0; i < segs; i++) {
+            float a0 = kTwoPi * (float)i / segs, a1 = kTwoPi * (float)(i + 1) / segs;
+            v.push_back({ 0.0f, cosf(a0), sinf(a0), 0.0f, cosf(a1), sinf(a1) });
+        }
+    };
+
+    ringY(s_wireSphere, 0.0f, 1.0f);
+    ringY(s_wireSphere,  0.6f, 0.8f);
+    ringY(s_wireSphere, -0.6f, 0.8f);
+    ringXY(s_wireSphere);
+    ringYZ(s_wireSphere);
+
+    ringY(s_wireCylinder,  0.5f, 1.0f);
+    ringY(s_wireCylinder, -0.5f, 1.0f);
+    for (int i = 0; i < 8; i++) {
+        float a = kTwoPi * (float)i / 8.0f;
+        s_wireCylinder.push_back({ cosf(a), -0.5f, sinf(a), cosf(a), 0.5f, sinf(a) });
+    }
+}
+
+static void EmitWire(const std::vector<WireSeg> &segs, float cx, float cy, float cz,
+                     float sx, float sy, float sz, Color c) {
+    if (s_wireSphere.empty()) BuildWireData();
+    rlCheckRenderBatchLimit((int)segs.size() * 2);
+    rlBegin(RL_LINES);
+    rlColor4ub(c.r, c.g, c.b, c.a);
+    for (const WireSeg &w : segs) {
+        rlVertex3f(cx + w.ax * sx, cy + w.ay * sy, cz + w.az * sz);
+        rlVertex3f(cx + w.bx * sx, cy + w.by * sy, cz + w.bz * sz);
+    }
+    rlEnd();
 }
 
 static void BindTextureSlot0(Texture2D tex) {
@@ -166,7 +218,7 @@ static void DrawCylinderInternal(Vector3 pos, Quaternion rot, float radius, floa
 
     if (forceWireframe || s_dk.debugWireframes) {
         Color wireCol = forceWireframe ? GREEN : BLACK;
-        DrawCylinderWires({ 0.0f, -halfHeight, 0.0f }, radius * 1.015f, radius * 1.015f, h * 1.008f, 16, wireCol);
+        EmitWire(s_wireCylinder, 0, 0, 0, radius * 1.015f, h * 1.008f, radius * 1.015f, wireCol);
     }
     EndOrientedTransform();
 
@@ -186,7 +238,8 @@ static void DrawSphereInternal(Vector3 pos, Quaternion rot, float radius, Textur
 
     if (forceWireframe || s_dk.debugWireframes) {
         Color wireCol = forceWireframe ? GREEN : BLACK;
-        DrawSphereWires({ 0.0f, 0.0f, 0.0f }, radius * 1.015f, 10, 10, wireCol);
+        float rw = radius * 1.015f;
+        EmitWire(s_wireSphere, 0, 0, 0, rw, rw, rw, wireCol);
     }
     EndOrientedTransform();
 
@@ -213,7 +266,10 @@ static void DrawCapsuleInternal(Vector3 pos, Quaternion rot, float radius, float
 
     if (forceWireframe || s_dk.debugWireframes) {
         Color wireCol = forceWireframe ? GREEN : BLACK;
-        DrawCylinderWires({ 0.0f, -halfHeight, 0.0f }, radius * 1.015f, radius * 1.015f, cylH, 14, wireCol);
+        float rw = radius * 1.015f;
+        EmitWire(s_wireCylinder, 0, 0, 0, rw, cylH, rw, wireCol);
+        EmitWire(s_wireSphere, 0,  halfHeight, 0, rw, rw, rw, wireCol);
+        EmitWire(s_wireSphere, 0, -halfHeight, 0, rw, rw, rw, wireCol);
     }
     EndOrientedTransform();
 
@@ -605,20 +661,19 @@ void DrawKit_DrawDebugShape(
             break;
         }
         case DrawDebugShapeKind::Sphere: {
-            DrawSphereWires({ 0.0f, 0.0f, 0.0f }, radius, 14, 14, color);
+            EmitWire(s_wireSphere, 0, 0, 0, radius, radius, radius, color);
             break;
         }
         case DrawDebugShapeKind::Cylinder: {
-            float halfH = height * 0.5f;
-            DrawCylinderWires({ 0.0f, -halfH, 0.0f }, radius, radius, height, 18, color);
+            EmitWire(s_wireCylinder, 0, 0, 0, radius, height, radius, color);
             break;
         }
         case DrawDebugShapeKind::Capsule: {
             float cylH = fmaxf(0.1f, height - radius * 2.0f);
             float half = cylH * 0.5f;
-            DrawCylinderWires({ 0.0f, 0.0f, 0.0f }, radius, radius, cylH, 16, color);
-            DrawSphereWires({ 0.0f,  half, 0.0f }, radius, 12, 12, color);
-            DrawSphereWires({ 0.0f, -half, 0.0f }, radius, 12, 12, color);
+            EmitWire(s_wireCylinder, 0, 0, 0, radius, cylH, radius, color);
+            EmitWire(s_wireSphere, 0,  half, 0, radius, radius, radius, color);
+            EmitWire(s_wireSphere, 0, -half, 0, radius, radius, radius, color);
             break;
         }
         default: {

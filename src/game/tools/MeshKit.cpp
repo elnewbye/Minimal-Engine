@@ -171,7 +171,8 @@ static uint32_t CreateExactMeshVolume(
         triVerts.data(),
         triVerts.size() / 3,
         triIndices.data(),
-        triIndices.size()
+        triIndices.size(),
+        false   // si la malla falla, que MeshKit use su fallback (VertexGrid), no una caja 2x2x2
     );
 }
 
@@ -331,6 +332,11 @@ static void BuildVolumesForEntry(MeshKitEntry &entry) {
         case MeshCollisionPreset::SubMeshes: {
             if (!hasModel) {
                 pushBoxVol("fallback", { midX, bMin.y + h * 0.5f, midZ }, { w, h, d }, entry.desc.primaryColor);
+                break;
+            }
+            // Un modelo con cientos de submeshes crearia cientos de cuerpos: usa la rejilla.
+            if (m.meshCount > 64) {
+                BuildVertexGridVolumes(entry, m, bMin, bMax);
                 break;
             }
             for (int i = 0; i < m.meshCount; ++i) {

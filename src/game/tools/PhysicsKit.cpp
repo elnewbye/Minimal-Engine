@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <memory>
 #include <unordered_map>
 #include <vector>
@@ -171,13 +172,6 @@ Engine::Physics::ShapeDesc BuildEngShape(const PhysBodyDesc &desc) {
     return sd;
 }
 
-void RebuildIndexMap() {
-    g_idToIndex.clear();
-    g_idToIndex.reserve(g_bodies.size());
-    for (size_t i = 0; i < g_bodies.size(); ++i) {
-        g_idToIndex[g_bodies[i].state.id] = i;
-    }
-}
 
 KitBodyRecord *FindRecord(uint32_t bodyId) {
     auto it = g_idToIndex.find(bodyId);
@@ -223,6 +217,7 @@ void SyncDynamicBodiesFromWorld() {
 
 void PhysicsKit_AttachWorld(Engine::Physics::PhysicsWorld *world) {
     PhysicsKit_Clear();
+    g_matCache.clear();
     g_ownedWorld.reset();
     g_world = world;
     g_initialized = (g_world != nullptr);
@@ -245,21 +240,27 @@ void PhysicsKit_Init(float gravityY) {
 
 void PhysicsKit_Clear() {
     if (g_world) {
-        for (auto &rec : g_bodies) {
-            if (rec.ownsBody && g_world->IsValid(rec.handle)) {
-                g_world->DestroyBody(rec.handle);
+        if (g_ownedWorld && g_world == g_ownedWorld.get()) {
+            // Mundo propio: borrado por lotes (mucho mas rapido que cuerpo por cuerpo).
+            g_world->ClearAll();
+        } else {
+            for (auto &rec : g_bodies) {
+                if (rec.ownsBody && g_world->IsValid(rec.handle)) {
+                    g_world->DestroyBody(rec.handle);
+                }
+                rec.handle = {};
             }
-            rec.handle = {};
         }
     }
     g_bodies.clear();
     g_idToIndex.clear();
-    g_matCache.clear();
+    // g_matCache NO se limpia aqui: los materiales siguen registrados en el mundo.
     g_nextBodyId = 1;
 }
 
 void PhysicsKit_Shutdown() {
     PhysicsKit_Clear();
+    g_matCache.clear();
     g_ownedWorld.reset();
     g_world = nullptr;
     g_initialized = false;
@@ -317,25 +318,36 @@ uint32_t PhysicsKit_CreateMeshBody(
     const float *vertices,
     size_t vertexCount,
     const uint32_t *indices,
-    size_t indexCount
+    size_t indexCount,
+    bool allowBoxFallback
 ) {
     if (!g_initialized || !g_world) PhysicsKit_Init(g_gravityY);
     if (!g_world) return 0;
 
+    auto fallback = [&]() -> uint32_t {
+        return allowBoxFallback ? PhysicsKit_CreateBody(desc) : 0u;
+    };
+
     if (!vertices || vertexCount < 3 || !indices || indexCount < 3) {
-        return PhysicsKit_CreateBody(desc);
+        return fallback();
     }
 
     std::vector<Engine::Vec3> engVerts;
+    std::vector<uint8_t>      finiteVert(vertexCount, 1);
     engVerts.reserve(vertexCount);
     for (size_t i = 0; i < vertexCount; ++i) {
-        engVerts.push_back({
-            vertices[i * 3 + 0],
-            vertices[i * 3 + 1],
-            vertices[i * 3 + 2]
-        });
+        float x = vertices[i * 3 + 0];
+        float y = vertices[i * 3 + 1];
+        float z = vertices[i * 3 + 2];
+        if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) {
+            finiteVert[i] = 0;
+            x = y = z = 0.0f;
+        }
+        engVerts.push_back({ x, y, z });
     }
 
+    // Filtra triangulos invalidos: indices fuera de rango, repetidos, vertices NaN/inf
+    // y triangulos de area ~0 (colineales), que son los que suelen romper la construccion de la malla.
     std::vector<uint32_t> validIndices;
     validIndices.reserve(indexCount);
     for (size_t i = 0; i + 2 < indexCount; i += 3) {
@@ -344,13 +356,32 @@ uint32_t PhysicsKit_CreateMeshBody(
         uint32_t i2 = indices[i + 2];
         if (i0 >= vertexCount || i1 >= vertexCount || i2 >= vertexCount) continue;
         if (i0 == i1 || i1 == i2 || i0 == i2) continue;
+        if (!finiteVert[i0] || !finiteVert[i1] || !finiteVert[i2]) continue;
+
+        const Engine::Vec3 &a = engVerts[i0];
+        const Engine::Vec3 &b = engVerts[i1];
+        const Engine::Vec3 &d = engVerts[i2];
+        float e1x = b.x - a.x, e1y = b.y - a.y, e1z = b.z - a.z;
+        float e2x = d.x - a.x, e2y = d.y - a.y, e2z = d.z - a.z;
+        float cx = e1y * e2z - e1z * e2y;
+        float cy = e1z * e2x - e1x * e2z;
+        float cz = e1x * e2y - e1y * e2x;
+        if (cx * cx + cy * cy + cz * cz < 1e-12f) continue;
+
         validIndices.push_back(i0);
         validIndices.push_back(i1);
         validIndices.push_back(i2);
     }
 
+    constexpr size_t kMaxMeshTriangles = 300000;
     if (validIndices.size() < 3) {
-        return PhysicsKit_CreateBody(desc);
+        std::fprintf(stderr, "[PhysicsKit] Malla sin triangulos validos (%s)\n", desc.name ? desc.name : "?");
+        return fallback();
+    }
+    if (validIndices.size() / 3 > kMaxMeshTriangles) {
+        std::fprintf(stderr, "[PhysicsKit] Malla demasiado pesada (%zu triangulos, max %zu): %s\n",
+                     validIndices.size() / 3, kMaxMeshTriangles, desc.name ? desc.name : "?");
+        return fallback();
     }
 
     uint32_t kitId = g_nextBodyId++;
@@ -373,7 +404,8 @@ uint32_t PhysicsKit_CreateMeshBody(
 
     Engine::BodyHandle handle = g_world->CreateBody(bdesc);
     if (!handle.IsValid()) {
-        return PhysicsKit_CreateBody(desc);
+        std::fprintf(stderr, "[PhysicsKit] Jolt no pudo crear la malla (%s)\n", desc.name ? desc.name : "?");
+        return fallback();
     }
 
     PhysBodyDesc storedDesc = desc;
@@ -406,8 +438,14 @@ bool PhysicsKit_DestroyBody(uint32_t bodyId) {
         g_world->DestroyBody(g_bodies[idx].handle);
     }
 
-    g_bodies.erase(g_bodies.begin() + static_cast<long>(idx));
-    RebuildIndexMap();
+    // Swap-and-pop: O(1) en vez de erase + RebuildIndexMap (O(N)).
+    size_t last = g_bodies.size() - 1;
+    g_idToIndex.erase(it);
+    if (idx != last) {
+        g_bodies[idx] = std::move(g_bodies[last]);
+        g_idToIndex[g_bodies[idx].state.id] = idx;
+    }
+    g_bodies.pop_back();
     return true;
 }
 
@@ -555,6 +593,10 @@ void PhysicsKit_Step(float dt) {
     int subSteps = (clampedDt > (1.0f / 120.0f)) ? 2 : 1;
     g_world->Step(clampedDt, subSteps);
     SyncDynamicBodiesFromWorld();
+}
+
+void PhysicsKit_OptimizeBroadPhase() {
+    if (g_world) g_world->OptimizeBroadPhase();
 }
 
 size_t PhysicsKit_Count() {
