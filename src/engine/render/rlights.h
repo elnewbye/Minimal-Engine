@@ -6,7 +6,7 @@
 *
 *   #define RLIGHTS_IMPLEMENTATION
 *       Generates the implementation of the library into the included file.
-*       If not defined, the library is in header only mode and can be included in other headers 
+*       If not defined, the library is in header only mode and can be included in other headers
 *       or source files without problems. But only ONE file should hold the implementation.
 *
 *   LICENSE: zlib/libpng
@@ -43,14 +43,14 @@
 //----------------------------------------------------------------------------------
 
 // Light data
-typedef struct {   
+typedef struct {
     int type;
     bool enabled;
     Vector3 position;
     Vector3 target;
     Color color;
     float attenuation;
-    
+
     // Shader locations
     int enabledLoc;
     int typeLoc;
@@ -93,29 +93,7 @@ void UpdateLightValues(Shader shader, Light light);         // Send light proper
 
 #include "raylib.h"
 
-//----------------------------------------------------------------------------------
-// Defines and Macros
-//----------------------------------------------------------------------------------
-// ...
-
-//----------------------------------------------------------------------------------
-// Types and Structures Definition
-//----------------------------------------------------------------------------------
-// ...
-
-//----------------------------------------------------------------------------------
-// Global Variables Definition
-//----------------------------------------------------------------------------------
 static int lightsCount = 0;    // Current amount of created lights
-
-//----------------------------------------------------------------------------------
-// Module Internal Functions Declaration
-//----------------------------------------------------------------------------------
-// ...
-
-//----------------------------------------------------------------------------------
-// Module Functions Definition
-//----------------------------------------------------------------------------------
 
 // Create a light and get shader locations
 Light CreateLight(int type, Vector3 position, Vector3 target, Color color, Shader shader)
@@ -130,15 +108,14 @@ Light CreateLight(int type, Vector3 position, Vector3 target, Color color, Shade
         light.target = target;
         light.color = color;
 
-        // NOTE: Lighting shader naming must be the provided ones
-        light.enabledLoc = GetShaderLocation(shader, TextFormat("lights[%i].enabled", lightsCount));
-        light.typeLoc = GetShaderLocation(shader, TextFormat("lights[%i].type", lightsCount));
+        light.enabledLoc  = GetShaderLocation(shader, TextFormat("lights[%i].enabled", lightsCount));
+        light.typeLoc     = GetShaderLocation(shader, TextFormat("lights[%i].type", lightsCount));
         light.positionLoc = GetShaderLocation(shader, TextFormat("lights[%i].position", lightsCount));
-        light.targetLoc = GetShaderLocation(shader, TextFormat("lights[%i].target", lightsCount));
-        light.colorLoc = GetShaderLocation(shader, TextFormat("lights[%i].color", lightsCount));
+        light.targetLoc   = GetShaderLocation(shader, TextFormat("lights[%i].target", lightsCount));
+        light.colorLoc    = GetShaderLocation(shader, TextFormat("lights[%i].color", lightsCount));
 
         UpdateLightValues(shader, light);
-        
+
         lightsCount++;
     }
 
@@ -146,24 +123,20 @@ Light CreateLight(int type, Vector3 position, Vector3 target, Color color, Shade
 }
 
 // Send light properties to shader
-// NOTE: Light shader locations should be available 
 void UpdateLightValues(Shader shader, Light light)
 {
-    // Send to shader light enabled state and type
-    SetShaderValue(shader, light.enabledLoc, &light.enabled, SHADER_UNIFORM_INT);
+    int enabledInt = light.enabled ? 1 : 0;
+    SetShaderValue(shader, light.enabledLoc, &enabledInt, SHADER_UNIFORM_INT);
     SetShaderValue(shader, light.typeLoc, &light.type, SHADER_UNIFORM_INT);
 
-    // Send to shader light position values
     float position[3] = { light.position.x, light.position.y, light.position.z };
     SetShaderValue(shader, light.positionLoc, position, SHADER_UNIFORM_VEC3);
 
-    // Send to shader light target position values
     float target[3] = { light.target.x, light.target.y, light.target.z };
     SetShaderValue(shader, light.targetLoc, target, SHADER_UNIFORM_VEC3);
 
-    // Send to shader light color values
-    float color[4] = { (float)light.color.r/(float)255, (float)light.color.g/(float)255, 
-                       (float)light.color.b/(float)255, (float)light.color.a/(float)255 };
+    float color[4] = { (float)light.color.r / 255.0f, (float)light.color.g / 255.0f,
+                       (float)light.color.b / 255.0f, (float)light.color.a / 255.0f };
     SetShaderValue(shader, light.colorLoc, color, SHADER_UNIFORM_VEC4);
 }
 

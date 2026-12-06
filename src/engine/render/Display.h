@@ -27,6 +27,11 @@ Shader    Display_LightingShader();
 Texture2D Display_DummyTexture();
 void      Display_ToggleLight(int i);
 
+// Soporte para LightKit y control ambiental
+int       Display_MaxLights();
+void      Display_SetAmbient(Color ambient);
+void      Display_SyncLight(int slot, int type, Vector3 position, Vector3 target, Color color, bool enabled);
+
 void      Display_SetPostProcessShader(Shader shader);
 void      Display_SetRender3DCallback(void (*cb)(const Camera &cam));
 void      Display_SetRender2DCallback(void (*cb)());

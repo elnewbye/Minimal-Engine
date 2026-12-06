@@ -18,6 +18,11 @@
 #include "../tools/ActorKit.h"
 #include "../tools/DrawKit.h"
 
+void SbBots_Clear();
+void SbBots_SpawnWave(int count);
+void SbBots_FixedStep(float dt, Vector3 playerPos);
+void SbBots_Draw();
+
 static LevelLoader s_level;
 static bool        s_showGrid = true;
 
@@ -26,14 +31,16 @@ static bool        s_showGrid = true;
 // ---------------------------------------------------------------------------
 static void SetupTestPhysicsScene() {
     SbGun_Reset();
+    SbBots_Clear();
     SbProps_Clear();
     MeshKit_Clear();
     PhysicsKit_Clear();
     PhysicsKit_Init(-9.81f);
 
-    WorldKit_AddFloor("kit_ground", 0.0f, 0.0f, 0.0f, 120.0f, 120.0f, 1.0f, 0x4A5568FF);
+    WorldKit_AddFloor("kit_ground", 0.0f, 0.0f, 0.0f, 1200.0f, 1200.0f, 1.0f, 0x4A5568FF);
 
     SbProps_SpawnTestSet();
+    SbBots_SpawnWave(5);
 }
 
 // F5: recarga nivel y reconstruye el mundo.
@@ -126,6 +133,14 @@ static void OnFrame(float dt) {
 // Paso fijo (100 Hz): el orden importa.
 static void OnFixedUpdate(float tick) {
     SbGun_FixedStep(SbPlayer_Camera().position, SbPlayer_Forward());
+
+    PhysVec3 pPos{}, pRot{};
+    Vector3 playerPos = SbPlayer_Camera().position;
+    if (SbPlayer_BodyId() != 0 && PhysicsKit_GetTransform(SbPlayer_BodyId(), pPos, pRot)) {
+        playerPos = SbToRay(pPos);
+    }
+    SbBots_FixedStep(tick, playerPos);
+
     ActorKit_UpdateAll(tick);
     SbPlayer_ClearJump();      // el salto encolado ya fue consumido por ActorKit
     PhysicsKit_Step(tick);
@@ -138,8 +153,9 @@ static void OnRender3D() {
         DrawKit_DrawGrid(20, 1.0f);
     }
     WorldKit_Draw();
-    s_level.Draw(Display_LightingShader());
+    s_level.DrawWithCamera(Display_LightingShader(), SbPlayer_Camera());
     SbProps_Draw(SbGun_Held());
+    SbBots_Draw();
     SbDebug_Draw(SbPlayer_Camera().position, SbPlayer_Forward());
 }
 
@@ -152,6 +168,7 @@ static void OnShutdown() {
     };
 
     SbGun_Reset();
+    SbBots_Clear();
     SbPlayer_Reset();
     SbProps_Clear();
     ActorKit_Clear();        lap("ActorKit");

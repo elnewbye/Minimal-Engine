@@ -10,8 +10,9 @@
 // Orden de llamadas:
 //   Game_Init:     onLoad -> Script_Init -> onStart
 //   Game_Frame:    Input_Update -> (atajos del motor) -> onFrame(dt) -> Script_OnUpdate
-//                  -> onFixedUpdate(tick) x N (100 Hz) -> Display_Frame(camera)
-//                     (dentro del render 3D: DrawKit_BeginFrame -> onRender3D -> DrawKit_EndFrame)
+//                  -> onFixedUpdate(tick) x N (100 Hz) -> onLateUpdate(dt) -> Display_Frame(camera)
+//                     (dentro del render 3D: DrawKit_BeginFrame -> onRender3D -> DrawKit_EndFrame;
+//                      despues del 3D y antes del HUD del motor: onRender2D)
 //   Game_Shutdown: onShutdown -> Script/Hud/Display/Audio
 // Cualquier callback puede ser nullptr, excepto getCamera.
 struct Scene {
@@ -21,7 +22,9 @@ struct Scene {
     void  (*onShutdown)()              = nullptr;  // liberar lo de la escena
     void  (*onFrame)(float dt)         = nullptr;  // una vez por frame: input de juego, camara
     void  (*onFixedUpdate)(float tick) = nullptr;  // paso fijo: fisica y simulacion
+    void  (*onLateUpdate)(float dt)    = nullptr;  // tras los pasos fijos, antes de dibujar (camara)
     void  (*onRender3D)()              = nullptr;  // dibujo 3D (ya dentro de DrawKit_BeginFrame)
+    void  (*onRender2D)()              = nullptr;  // HUD / dibujo 2D de la escena
     const Camera &(*getCamera)()       = nullptr;  // camara con la que se renderiza
 };
 

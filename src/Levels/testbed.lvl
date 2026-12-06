@@ -1,0 +1,23 @@
+@gravity | 0.0 | -9.81 | 0.0
+@seed | 420
+@generator | scripts/testbed_gen.lua
+
+# Suelo principal estático (batch GPU + Jolt)
+box | 0.0 | -1.0 | 0.0 | 60.0 | 1.0 | 60.0 | #2E3440 | metal | 0.0 | 0
+
+# Muro de rebote / impacto y paredes laterales
+box |   0.0 | 3.0 | -25.0 | 30.0 | 8.0 |  1.0 | #3B4252 | concreto | 0.0 | 0
+box | -18.0 | 2.5 | -10.0 |  1.0 | 5.0 | 30.0 | #3B4252 | concreto | 0.0 | 0
+box |  18.0 | 2.5 | -10.0 |  1.0 | 5.0 | 30.0 | #3B4252 | concreto | 0.0 | 0
+
+# Pila de cajas para probar estabilidad e impacto
+box | 0.0 | 0.6 | -12.0 | 1.2 | 1.2 | 1.2 | #D08770 | madera | 12.0 | 0
+box | 0.0 | 1.8 | -12.0 | 1.2 | 1.2 | 1.2 | #D08770 | madera | 12.0 | 0
+box | 0.0 | 3.0 | -12.0 | 1.2 | 1.2 | 1.2 | #EBCB8B | metal  | 30.0 | 0
+
+# Bloques y esferas dinámicos iniciales para probar físicas y rebotes
+box    | -3.0 | 6.0 | -5.0 | 1.2 | 1.2 | 1.2 | #D08770 | madera | 15.0 | 0
+box    |  0.0 | 9.0 | -5.0 | 1.2 | 1.2 | 1.2 | #EBCB8B | metal  | 40.0 | 0
+sphere |  3.0 | 7.0 | -5.0 | 1.4 | 1.4 | 1.4 | #A3BE8C | goma   |  5.0 | 0
+sphere | -5.0 | 8.0 | -8.0 | 1.2 | 1.2 | 1.2 | #88C0D0 | goma   |  4.0 | 0
+sphere |  5.0 | 9.5 | -8.0 | 1.5 | 1.5 | 1.5 | #B48EAD | goma   |  7.0 | 0

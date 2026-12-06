@@ -16,4 +16,7 @@ Vector3         SbPlayer_Forward();        // Yaw = 0 mira hacia -Z, +Yaw gira a
 uint32_t        SbPlayer_BodyId();
 bool            SbPlayer_IsInFrontAndNear(Vector3 p, float maxDist); // para recortar dibujo caro
 
+bool     SbPlayer_IsRidingCylinder();
+uint32_t SbPlayer_RidingBodyId();
+
 #endif

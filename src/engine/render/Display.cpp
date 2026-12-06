@@ -26,7 +26,6 @@ static void (*s_onRender3D)(const Camera &) = nullptr;
 static void (*s_onRender2D)()               = nullptr;
 static double prevEndDrawMs = 0.0;
 
-// Builds a shader from optional vertex and fragment filenames inside a directory.
 static Shader LoadFromDir(const char *dir, const char *vs, const char *fs) {
     char vsPath[256] = { 0 };
     char fsPath[256] = { 0 };
@@ -35,7 +34,6 @@ static Shader LoadFromDir(const char *dir, const char *vs, const char *fs) {
     return LoadShader(vsPath[0] ? vsPath : nullptr, fsPath[0] ? fsPath : nullptr);
 }
 
-// Loads display and shader parameters from a settings config file into s_cfg.
 static void LoadDisplayConfig(const char *cfgPath) {
     s_cfg = DisplayConfig{};
     if (!cfgPath || cfgPath[0] == '\0') return;
@@ -54,7 +52,6 @@ static void LoadDisplayConfig(const char *cfgPath) {
     s_cfg.lightFs     = Settings_GetString(tbl, "light_fs",     s_cfg.lightFs);
 }
 
-// Allocates a bilinear-filtered offscreen render target scaled from current screen size.
 static void CreateScaledRenderTarget(float renderScale) {
     float safeScale = (renderScale > 0.1f && renderScale <= 2.0f) ? renderScale : 1.0f;
     s_cfg.renderScale = safeScale;
@@ -66,7 +63,6 @@ static void CreateScaledRenderTarget(float renderScale) {
     SetTextureFilter(screenTarget.texture, TEXTURE_FILTER_BILINEAR);
 }
 
-// Initializes display resources, shaders, render target, lights, and DrawKit.
 void Display_Init(const char *cfgPath) {
     LoadDisplayConfig(cfgPath);
     rlEnableBackfaceCulling();
@@ -91,21 +87,17 @@ void Display_Init(const char *cfgPath) {
     cubeModel.materials[0].shader = lightShader;
     cubeModel.materials[0].maps[MATERIAL_MAP_DIFFUSE].color = WHITE;
 
-    float ambient[4] = { 0.15f, 0.18f, 0.22f, 1.0f };
-    if (s_locLightAmbient >= 0) {
-        SetShaderValue(lightShader, s_locLightAmbient, ambient, SHADER_UNIFORM_VEC4);
-    }
+    Display_SetAmbient({ 38, 46, 56, 255 });
 
-    lights[0] = CreateLight(LIGHT_POINT, { -2, 1, -2 }, Vector3Zero(), YELLOW, lightShader);
-    lights[1] = CreateLight(LIGHT_POINT, {  2, 1,  2 }, Vector3Zero(), RED,    lightShader);
-    lights[2] = CreateLight(LIGHT_POINT, { -2, 1,  2 }, Vector3Zero(), GREEN,  lightShader);
-    lights[3] = CreateLight(LIGHT_POINT, {  2, 1, -2 }, Vector3Zero(), BLUE,   lightShader);
-    for (int i = 0; i < MAX_LIGHTS; i++) UpdateLightValues(lightShader, lights[i]);
+    for (int i = 0; i < MAX_LIGHTS; i++) {
+        lights[i] = CreateLight(LIGHT_POINT, { 0.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, WHITE, lightShader);
+        lights[i].enabled = false;
+        UpdateLightValues(lightShader, lights[i]);
+    }
 
     DrawKit_Init(lightShader);
 }
 
-// Recreates the scaled render target with a new renderScale factor.
 void Display_ReloadTarget(float renderScale) {
     if (screenTarget.id != 0) {
         UnloadRenderTexture(screenTarget);
@@ -114,7 +106,6 @@ void Display_ReloadTarget(float renderScale) {
     CreateScaledRenderTarget(renderScale);
 }
 
-// Releases all GPU resources owned by the display module.
 void Display_Shutdown() {
     DrawKit_Shutdown();
 
@@ -140,32 +131,42 @@ void Display_Shutdown() {
     }
 }
 
-// Returns the active display configuration.
 const DisplayConfig& Display_GetConfig()                     { return s_cfg; }
-
-// Returns the primary 3D lighting shader.
 Shader               Display_LightingShader()                { return lightShader; }
-
-// Returns a 1x1 white dummy texture.
 Texture2D            Display_DummyTexture()                  { return quadDummyTex; }
+int                  Display_MaxLights()                     { return MAX_LIGHTS; }
 
-// Sets an optional full-screen post-processing shader.
+void Display_SetAmbient(Color ambient) {
+    if (s_locLightAmbient < 0 || lightShader.id == 0) return;
+    float amb[4] = {
+        ambient.r / 255.0f,
+        ambient.g / 255.0f,
+        ambient.b / 255.0f,
+        ambient.a / 255.0f
+    };
+    SetShaderValue(lightShader, s_locLightAmbient, amb, SHADER_UNIFORM_VEC4);
+}
+
+void Display_SyncLight(int slot, int type, Vector3 position, Vector3 target, Color color, bool enabled) {
+    if (slot < 0 || slot >= MAX_LIGHTS || lightShader.id == 0) return;
+    lights[slot].type     = type;
+    lights[slot].position = position;
+    lights[slot].target   = target;
+    lights[slot].color    = color;
+    lights[slot].enabled  = enabled;
+    UpdateLightValues(lightShader, lights[slot]);
+}
+
 void                 Display_SetPostProcessShader(Shader s)  { postProcessShader = s; }
-
-// Registers the callback invoked during the 3D scene pass.
 void                 Display_SetRender3DCallback(void (*cb)(const Camera &)) { s_onRender3D = cb; }
-
-// Registers the callback invoked during the 2D / HUD pass.
 void                 Display_SetRender2DCallback(void (*cb)())               { s_onRender2D = cb; }
 
-// Toggles a light slot and pushes updated uniform values to lightShader.
 void Display_ToggleLight(int i) {
     if (i < 0 || i >= MAX_LIGHTS) return;
     lights[i].enabled = !lights[i].enabled;
     UpdateLightValues(lightShader, lights[i]);
 }
 
-// Renders 3D geometry into the scaled target, composites to screen, and runs 2D/UI passes.
 void Display_Frame(const Camera &camera, int fps) {
     float camPos[3] = { camera.position.x, camera.position.y, camera.position.z };
     if (s_locLightViewPos >= 0) {

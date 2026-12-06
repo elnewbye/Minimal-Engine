@@ -12,16 +12,7 @@ constexpr int NM = -1;  // sin boton de mouse
 constexpr int NP = -1;  // sin boton de gamepad
 constexpr int NA = -1;  // sin eje de gamepad
 
-struct Def {
-    const char *name;
-    InputKind   kind;
-    int         keyPos, keyNeg;
-    int         mousePos, mouseNeg;
-    int         padBtnPos, padBtnNeg;
-    int         padAxis;
-    float       padScale;
-    bool        padTrigger;
-};
+using Def = InputKitDef;
 
 //  nombre              tipo          tecla+   tecla-        mouse+                 mouse- gpad btn+                          gpad btn- eje gpad                 escala  trigger
 const Def kDefaults[] = {
@@ -54,7 +45,7 @@ const Def kDefaults[] = {
     { Act::Audio3,         INPUT_PRESS, KEY_THREE, NK, NM, NM, NP, NP, NA, 1.0f, false },
 };
 
-void ApplyDefault(const Def &d) {
+void ApplyDefault(const InputKitDef &d) {
     int id = Input_Define(d.name, d.kind);
     Input_BindKey(id, d.keyPos, d.keyNeg);
     Input_BindMouse(id, d.mousePos, d.mouseNeg);
@@ -96,3 +87,14 @@ Vector2 InputKit_Look(float dt, bool mouseActive) {
 
 void InputKit_SetMouseSensitivity(float radiansPerPixel) { if (radiansPerPixel > 0.0f) s_mouseSens = radiansPerPixel; }
 void InputKit_SetPadLookSpeed(float radiansPerSecond)    { if (radiansPerSecond > 0.0f) s_padLookSpeed = radiansPerSecond; }
+
+void InputKit_Ensure(const InputKitDef *defs, int count, const char *cfgPath) {
+    int added = 0;
+    for (int i = 0; i < count; i++) {
+        if (Input_Find(defs[i].name) < 0) {
+            ApplyDefault(defs[i]);
+            added++;
+        }
+    }
+    if (added > 0) Input_Save(cfgPath);
+}

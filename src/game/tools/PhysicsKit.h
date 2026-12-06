@@ -25,28 +25,29 @@ struct PhysVec3 {
 };
 
 struct PhysBodyDesc {
-    const char    *name        = "body";
-    PhysBodyKind   kind        = PhysBodyKind::Box;
-    PhysMotionType motion      = PhysMotionType::Static;
+    const char    *name           = "body";
+    PhysBodyKind   kind           = PhysBodyKind::Box;
+    PhysMotionType motion         = PhysMotionType::Static;
 
-    PhysVec3       pos         = { 0.0f, 0.0f, 0.0f };
-    PhysVec3       rotDeg      = { 0.0f, 0.0f, 0.0f };
-    PhysVec3       vel         = { 0.0f, 0.0f, 0.0f };
+    PhysVec3       pos            = { 0.0f, 0.0f, 0.0f };
+    PhysVec3       rotDeg         = { 0.0f, 0.0f, 0.0f };
+    PhysVec3       vel            = { 0.0f, 0.0f, 0.0f };
 
     // Dimensiones:
     // - Box:                size = ancho (X), alto (Y), profundo (Z)
     // - Sphere:             radius
     // - Capsule / Cylinder: radius y height
-    PhysVec3       size        = { 2.0f, 2.0f, 2.0f };
-    float          radius      = 1.0f;
-    float          height      = 2.0f;
+    PhysVec3       size           = { 2.0f, 2.0f, 2.0f };
+    float          radius         = 1.0f;
+    float          height         = 2.0f;
 
-    float          mass        = 10.0f;
-    float          friction    = 0.6f;
-    float          restitution = 0.15f;
-    float          gravityScale= 1.0f;
-    bool           isSensor    = false;      // true = trigger sin colisión sólida
-    uint32_t       ownerId     = 0;          // Enlace externo opcional sin acoplar tipos
+    float          mass           = 10.0f;
+    float          friction       = 0.6f;
+    float          restitution    = 0.15f;
+    float          gravityScale   = 1.0f;
+    float          maxLinearSpeed = 100000000.0f; // límite alto para alta velocidad / escala espacial
+    bool           isSensor       = false;          // true = trigger sin colisión sólida
+    uint32_t       ownerId        = 0;              // Enlace externo opcional sin acoplar tipos
 };
 
 struct PhysBodyState {

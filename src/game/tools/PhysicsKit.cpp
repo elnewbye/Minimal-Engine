@@ -284,6 +284,7 @@ uint32_t PhysicsKit_CreateBody(const PhysBodyDesc &desc) {
                                         : Engine::Physics::CollisionLayer::Dynamic);
     bdesc.material         = GetOrRegisterMaterial(desc.friction, desc.restitution);
     bdesc.mass             = (desc.motion == PhysMotionType::Dynamic) ? std::max(0.01f, desc.mass) : 0.0f;
+    bdesc.maxLinearSpeed   = std::max(1.0f, desc.maxLinearSpeed);
     bdesc.isSensor         = desc.isSensor;
     bdesc.useGlobalGravity = (std::fabs(desc.gravityScale) > 1e-4f);
     bdesc.userData         = desc.ownerId ? static_cast<uint64_t>(desc.ownerId) : static_cast<uint64_t>(kitId);

@@ -271,7 +271,7 @@ bool IsSphereVisibleInCone(const ViewConeData& cone, Vector3 center, float radiu
                 center.x, center.y, center.z, radius,
                 cone.camPos.x, cone.camPos.y, cone.camPos.z,
                 cone.camForward.x, cone.camForward.y, cone.camForward.z,
-                cone.cosHalf, cone.sinHalf)) {
+                maxRange * maxRange, cone.cosHalf)) {
             return false;
         }
     }

@@ -7,6 +7,7 @@
 #  make DEBUG=1 SAN=1   además AddressSanitizer + UBSan
 #  make ISA=baseline    solo SSE4.2: corre en CPUs sin AVX2 (p. ej. Celeron N4000)
 #  make jolt            compila Jolt con las mismas instrucciones que el juego
+#  make RAYLIB_DIR=/ruta usa otro raylib (por defecto: third_party/raylib, que se compila solo)
 #  make info            muestra lo que detectó (SO, CPU, librerías, flags, archivos)
 #  make clean           borra objetos y binarios del juego (conserva Jolt)
 #  make distclean       borra todo build/ (incluye Jolt compilado)
@@ -187,9 +188,16 @@ else
 endif
 
 # ---------- raylib y Lua ----------
+# Prioridad: 1) make RAYLIB_DIR=/ruta   2) third_party/raylib (submódulo, se compila solo)   3) pkg-config / -lraylib del sistema
+ifeq ($(RAYLIB_DIR),)
+  ifneq ($(wildcard third_party/raylib/src/raylib.h),)
+    RAYLIB_DIR := third_party/raylib
+  endif
+endif
 ifneq ($(RAYLIB_DIR),)
-  RAYLIB_CFLAGS := -isystem $(RAYLIB_DIR)/src
-  RAYLIB_LIBS   := -L$(RAYLIB_DIR)/src -lraylib
+  RAYLIB_CFLAGS  := -isystem $(RAYLIB_DIR)/src
+  RAYLIB_LIBS    := -L$(RAYLIB_DIR)/src -lraylib
+  RAYLIB_LIBFILE := $(RAYLIB_DIR)/src/libraylib.a
 else
   RAYLIB_PC := $(shell $(PKG) --exists raylib 2>/dev/null && echo raylib)
   ifneq ($(RAYLIB_PC),)
@@ -281,7 +289,7 @@ else
 all: $(BIN)
 
 # '+' deja pasar el jobserver de make: con LTO el enlazado se reparte entre los núcleos disponibles
-$(BIN): $(OBJ) $(SOLOUD_LIB) $(JOLT_LIB)
+$(BIN): $(OBJ) $(SOLOUD_LIB) $(JOLT_LIB) $(RAYLIB_LIBFILE)
 	@echo "  LINK  $@"
 	+@$(CXX) $(LDFLAGS) $(OBJ) -o $@ $(LDLIBS)
 
@@ -315,6 +323,14 @@ endif
 
 FORCE:
 -include $(DEP)
+endif
+
+# Compila raylib (estática) si falta libraylib.a. Equivale a:
+#   make -C third_party/raylib/src PLATFORM=PLATFORM_DESKTOP RAYLIB_LIBTYPE=STATIC
+ifneq ($(RAYLIB_LIBFILE),)
+$(RAYLIB_LIBFILE):
+	@echo "  BUILD raylib ($(RAYLIB_DIR)/src)"
+	@$(MAKE) --no-print-directory -C $(RAYLIB_DIR)/src PLATFORM=PLATFORM_DESKTOP RAYLIB_LIBTYPE=STATIC
 endif
 
 run: all

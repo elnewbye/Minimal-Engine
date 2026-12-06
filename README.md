@@ -202,6 +202,10 @@ Tunable values, input, HUD and audio are exposed to Lua as tables. See the files
 | Strange physics crashes after changing flags | Jolt and the game must be built with the **same** flags. The Makefile reads them from Jolt's `flags.make`. Run `make distclean` and rebuild. |
 | raylib errors about missing symbols or different versions | Use the bundled raylib (`third_party/raylib`) and avoid keeping a different `raylib.h` in the project root. |
 | Black screen or wrong GPU on a laptop with NVIDIA | `make run` uses the dedicated GPU when it detects one. Force it with `PRIME=1` or disable it with `PRIME=0`. |
+| `raymath.h` or `rlgl.h: No such file or directory` | These headers live in raylib's source (`third_party/raylib/src`). Make sure the submodule was downloaded (`git submodule update --init --recursive`); the Makefile then uses it automatically. Remove any broken symlink or stray copy in the project (for example a `raymath.h` pointing to `/usr/include/raymath.h`). To use a raylib somewhere else: `make RAYLIB_DIR=/path/to/raylib`. As a last resort: `make CXXFLAGS_EXTRA="-I/path/to/raylib/src"`. |
+| `E: Unable to locate package libraylib-dev` | Debian and Ubuntu do not package raylib under that name, and you do not need it: the Makefile builds the bundled raylib in `third_party/raylib` by itself. To use your own copy, build it with `make -C /path/to/raylib/src PLATFORM=PLATFORM_DESKTOP RAYLIB_LIBTYPE=STATIC` (this produces `libraylib.a`) and then run `make RAYLIB_DIR=/path/to/raylib`. |
+| `/usr/bin/ld: cannot find -lraylib` | `libraylib.a` is missing. With the bundled raylib the Makefile builds it automatically on the first `make`. If you use your own copy (`RAYLIB_DIR=...`), build it first so that `$(RAYLIB_DIR)/src/libraylib.a` exists. |
+| `make: warning: Clock skew detected` | Some files have a modification time in the future (common after extracting an archive made on another machine), so `make` may skip rebuilding. Run `find . -type f -exec touch {} +` and then `make clean && make`. |
 
 Run `make info` and include its output when you report a build problem.
 

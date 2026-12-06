@@ -86,3 +86,4 @@ massif.out.*
 # saves/
 # *.sav
 *.zip
+/src/game/spaceflight/

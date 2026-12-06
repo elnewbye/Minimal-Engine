@@ -2,6 +2,7 @@
 #define INPUT_KIT_H
 
 #include <raylib.h>
+#include "Input.h"
 
 // InputKit: conecta el sistema de acciones (Input.h) con el juego.
 // Define las acciones con sus teclas/mouse/gamepad por defecto, las carga/guarda en
@@ -43,6 +44,21 @@ namespace Act {
 // Carga Configs/input.cfg (si existe), completa con los valores por defecto las acciones
 // que falten y guarda el archivo si hubo cambios. Llamar tras InitWindow().
 void InputKit_Init(const char *cfgPath = "Configs/input.cfg");
+
+// Definicion de una accion con sus bindings por defecto (para que cada escena registre las suyas).
+struct InputKitDef {
+    const char *name;
+    InputKind   kind;
+    int         keyPos, keyNeg;       // 0  = sin tecla
+    int         mousePos, mouseNeg;   // -1 = sin boton de mouse
+    int         padBtnPos, padBtnNeg; // -1 = sin boton de mando
+    int         padAxis;              // -1 = sin eje de mando
+    float       padScale;
+    bool        padTrigger;
+};
+
+// Define las acciones que falten (config nueva o de una version anterior) y guarda input.cfg si hubo cambios.
+void InputKit_Ensure(const InputKitDef *defs, int count, const char *cfgPath = "Configs/input.cfg");
 
 // Rotacion de camara en radianes para este frame: x = derecha (+), y = abajo (+).
 // Suma mouse (solo si mouseActive, p. ej. cursor capturado) y stick derecho / flechas (por segundo * dt).

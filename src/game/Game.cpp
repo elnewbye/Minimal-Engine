@@ -121,6 +121,9 @@ bool Game_Init() {
         if (s_scene && s_scene->onRender3D) s_scene->onRender3D();
         DrawKit_EndFrame();
     });
+    Display_SetRender2DCallback([]() {
+        if (s_scene && s_scene->onRender2D) s_scene->onRender2D();
+    });
 
     return true;
 }
@@ -176,6 +179,8 @@ void Game_Frame() {
     }
     if (accumulator > TICK) accumulator = 0.0f;
     Profiler_End(PROF_PHYSICS);
+
+    if (s_scene && s_scene->onLateUpdate) s_scene->onLateUpdate(delta);
 
     const Camera &cam = (s_scene && s_scene->getCamera) ? s_scene->getCamera() : FallbackCamera();
     Display_Frame(cam, s_maxFps);
