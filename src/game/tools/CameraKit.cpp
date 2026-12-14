@@ -4,16 +4,19 @@
 
 namespace {
 
+// Clamps a float value between lo and hi.
 float ClampF(float v, float lo, float hi) {
     return (v < lo) ? lo : ((v > hi) ? hi : v);
 }
 
+// Computes a frame-rate-independent smoothing factor from smoothSpeed and dt.
 float LerpFactor(float smoothSpeed, float dt) {
     if (smoothSpeed <= 0.0f) return 1.0f;
     float t = 1.0f - std::exp(-smoothSpeed * dt);
     return ClampF(t, 0.0f, 1.0f);
 }
 
+// Linearly interpolates between two 3D camera vectors by factor t.
 CamVec3 LerpVec(const CamVec3 &a, const CamVec3 &b, float t) {
     return {
         a.x + (b.x - a.x) * t,
@@ -22,6 +25,7 @@ CamVec3 LerpVec(const CamVec3 &a, const CamVec3 &b, float t) {
     };
 }
 
+// Converts yaw and pitch angles (in radians) into a unit direction vector.
 CamVec3 DirFromYawPitch(float yaw, float pitch) {
     float cp = std::cos(pitch);
     return {
@@ -31,6 +35,7 @@ CamVec3 DirFromYawPitch(float yaw, float pitch) {
     };
 }
 
+// Copies the smoothed camera state into the underlying Raylib Camera3D struct.
 void SyncRaylibCamera(CameraKitState &state) {
     state.rlCam.position   = Vector3{ state.curPos.x, state.curPos.y, state.curPos.z };
     state.rlCam.target     = Vector3{ state.curTarget.x, state.curTarget.y, state.curTarget.z };
@@ -41,6 +46,7 @@ void SyncRaylibCamera(CameraKitState &state) {
 
 } // namespace
 
+// Initializes camera state, clamps angles/distance, and sets initial position and target by mode.
 void CameraKit_Init(CameraKitState &state, const CameraKitDesc &desc) {
     state.desc     = desc;
     state.yaw      = desc.yaw;
@@ -67,20 +73,24 @@ void CameraKit_Init(CameraKitState &state, const CameraKitDesc &desc) {
     SyncRaylibCamera(state);
 }
 
+// Switches the active camera mode in the camera descriptor.
 void CameraKit_SetMode(CameraKitState &state, CameraKitMode mode) {
     state.desc.mode = mode;
 }
 
+// Updates the world target position used by tracking and orbit camera modes.
 void CameraKit_SetTarget(CameraKitState &state, float x, float y, float z) {
     state.desc.targetPos = { x, y, z };
 }
 
+// Applies yaw, pitch, and zoom deltas while clamping pitch and distance to configured bounds.
 void CameraKit_AddOrbitInput(CameraKitState &state, float dYaw, float dPitch, float dZoom) {
     state.yaw      += dYaw;
     state.pitch     = ClampF(state.pitch + dPitch, state.desc.minPitch, state.desc.maxPitch);
     state.distance  = ClampF(state.distance + dZoom, state.desc.minDistance, state.desc.maxDistance);
 }
 
+// Translates the free-fly camera position along forward, right, and up axes over dt.
 void CameraKit_AddFreeMove(CameraKitState &state, float forward, float right, float up, float dt) {
     if (dt <= 0.0f) return;
     CamVec3 fwd = DirFromYawPitch(state.yaw, state.pitch);
@@ -93,6 +103,7 @@ void CameraKit_AddFreeMove(CameraKitState &state, float forward, float right, fl
     state.desc.position.z += (fwd.z * forward + rz * right) * step;
 }
 
+// Updates camera position and target according to the active mode and syncs the Raylib camera.
 void CameraKit_Update(CameraKitState &state, float dt) {
     if (dt <= 0.0f) dt = 0.016f;
     float t = LerpFactor(state.desc.smoothSpeed, dt);

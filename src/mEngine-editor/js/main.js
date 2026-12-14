@@ -1,41 +1,133 @@
-// Orquestador principal de mEngine Editor
+// Orquestador principal de mEngine Editor (layout estilo Unity)
+
+// Comando que lanza el juego directamente desde la raiz del proyecto
+const RUN_CMD = 'make run';
 
 let projMonacoEditor = null, projToolbar = null, projFilesCache = [], currentProjFile = null;
 let sysMonacoEditor = null, sysToolbar = null, sysEntriesCache = [], sysCurrentDir = null, sysCurrentFile = null, sysParentDir = null;
 
+// ─────────────── DOCKS (pestañas del centro y del panel inferior) ───────────────
+
+const Dock = (() => {
+  let center = 'scene';
+  let bottom = 'project';
+
+  function showCenter(name) {
+    center = name;
+    document.querySelectorAll('[data-center]').forEach(b => b.classList.toggle('active', b.dataset.center === name));
+    document.querySelectorAll('#dock-center > .pane').forEach(p => p.classList.toggle('active', p.id === `pane-${name}`));
+    if (name === 'scene') SceneView.resize();
+    if (name === 'canvas') NodeCanvas.activate();
+    if (name === 'script') { ensureProjectEditor(); if (projMonacoEditor) projMonacoEditor.layout(); }
+    if (name === 'system') openSysPanel();
+  }
+
+  function showBottom(name) {
+    bottom = name;
+    const wb = document.getElementById('workbench');
+    if (wb.classList.contains('bottom-collapsed')) toggleBottom(false);
+    document.querySelectorAll('[data-bottom]').forEach(b => b.classList.toggle('active', b.dataset.bottom === name));
+    document.querySelectorAll('#dock-bottom > .pane').forEach(p => p.classList.toggle('active', p.id === `bpane-${name}`));
+    TerminalDrawer.onShown(name);
+  }
+
+  function toggleBottom(collapse) {
+    const wb = document.getElementById('workbench');
+    const c = (collapse === undefined) ? !wb.classList.contains('bottom-collapsed') : collapse;
+    wb.classList.toggle('bottom-collapsed', c);
+    document.getElementById('btn-bottom-collapse').textContent = c ? '▴' : '▾';
+    setTimeout(() => { SceneView.resize(); TerminalDrawer.fit(); }, 60);
+  }
+
+  function bind() {
+    document.querySelectorAll('[data-center]').forEach(b => b.addEventListener('click', () => showCenter(b.dataset.center)));
+    document.querySelectorAll('[data-bottom]').forEach(b => b.addEventListener('click', () => showBottom(b.dataset.bottom)));
+    document.getElementById('btn-bottom-collapse').addEventListener('click', () => toggleBottom());
+  }
+
+  return { bind, showCenter, showBottom, toggleBottom, get center() { return center; } };
+})();
+
+// ─────────────── SCENE: carga / guardado del nivel ───────────────
+
+function updateSceneStatus() {
+  const el = document.getElementById('scene-status');
+  const dot = document.getElementById('scene-dirty');
+  el.textContent = Level.source === 'demo' ? 'nivel demo · sin backend' : `${Level.objects.length} objetos`;
+  dot.style.display = Level.dirty ? 'inline' : 'none';
+}
+
+async function refreshLevelOptions() {
+  const res = await EngineBridge.listAssetFiles('Levels', ['lvl', 'txt']);
+  const files = (res && res.ok && Array.isArray(res.files)) ? res.files : [];
+  const optionsHtml = files.map(f =>
+    `<option value="${escapeAttrJs(f.path)}">${escapeHtml(f.name)}</option>`
+  ).join('');
+
+  const sel = document.getElementById('scene-level-select');
+  if (sel) {
+    const prev = sel.value;
+    sel.innerHTML = `<option value="">-- Niveles en Levels --</option>${optionsHtml}`;
+    if (prev && [...sel.options].some(op => op.value === prev)) sel.value = prev;
+  }
+}
+
+async function loadScene() {
+  const pathInput = document.getElementById('scene-path');
+  Level.path = (pathInput && pathInput.value.trim()) || Level.path;
+  const ok = await Level.load(Level.path);
+  if (!ok) showToast('Scene', `No se pudo leer "${Level.path}". Se mantiene el nivel actual.`);
+  updateSceneStatus();
+}
+
+async function saveScene() {
+  const pathInput = document.getElementById('scene-path');
+  Level.path = (pathInput && pathInput.value.trim()) || Level.path;
+  const ok = await Level.save();
+  showToast('Scene', ok ? `Guardado en ${Level.path}` : 'No se pudo guardar (backend de archivos no disponible).');
+  updateSceneStatus();
+}
+
+async function runGame() {
+  if (Level.dirty) await saveScene();
+  TerminalDrawer.runCommand(RUN_CMD);
+}
+
 // ─────────────── PROJECT FILES (Scripts & Configs) ───────────────
 
-async function openProjectPanel() {
-  document.getElementById('panel-project').classList.add('open');
-  await refreshProjectFiles();
-  ensureMonacoLoaded().then(() => {
-    if (!projMonacoEditor) {
-      const toolbarEl = document.getElementById('proj-editor-toolbar');
-      toolbarEl.style.display = 'flex';
-      projToolbar = buildEditorToolbar(toolbarEl, () => projMonacoEditor);
-      projMonacoEditor = monaco.editor.create(document.getElementById('monaco-container'), {
-        value: '', language: 'lua', automaticLayout: true, ...projToolbar.initialOptions()
-      });
-    }
-  }).catch(err => console.error(err));
+async function ensureProjectEditor() {
+  try { await ensureMonacoLoaded(); } catch (err) { console.error(err); return; }
+  if (projMonacoEditor) return;
+  const toolbarEl = document.getElementById('proj-editor-toolbar');
+  toolbarEl.style.display = 'flex';
+  projToolbar = buildEditorToolbar(toolbarEl, () => projMonacoEditor);
+  projMonacoEditor = monaco.editor.create(document.getElementById('monaco-container'), {
+    value: '', language: 'lua', automaticLayout: true, ...projToolbar.initialOptions()
+  });
 }
 
 async function refreshProjectFiles() {
   const res = await EngineBridge.listProjectFiles();
-  if (!res || !res.ok) return;
+  if (!res || !res.ok) { renderProjectFiles(); return; }
   projFilesCache = res.files;
   renderProjectFiles();
 }
 
+function fileIcon(name) {
+  const ext = name.includes('.') ? name.split('.').pop().toLowerCase() : '';
+  return { lua: '🌙', cfg: '⚙', glsl: '🎨', vs: '🎨', fs: '🎨', json: '{}', txt: '📄' }[ext] || '📄';
+}
+
 function renderProjectFiles() {
-  renderIfChanged('projFiles', projFilesCache, () => {
+  renderIfChanged('projFiles', { f: projFilesCache, c: currentProjFile }, () => {
     const list = document.getElementById('proj-file-list');
     if (!projFilesCache.length) {
-      list.innerHTML = '<div class="explorer-empty">Sin archivos aún.<br>Pulsa "+" para crear un script .lua o .cfg</div>';
+      list.innerHTML = '<div class="explorer-empty">Sin archivos todavía (o backend sin conectar).<br>Pulsa “＋ New” para crear un script .lua o .cfg</div>';
       return;
     }
     list.innerHTML = projFilesCache.map(f => `
-      <div class="file-row ${f.name === currentProjFile ? 'active' : ''}" onclick="openProjectFile('${escapeAttrJs(f.name)}')">
+      <div class="file-chip ${f.name === currentProjFile ? 'active' : ''}" onclick="openProjectFile('${escapeAttrJs(f.name)}')" title="${escapeHtml(f.name)}">
+        <span class="chip-icon">${fileIcon(f.name)}</span>
         <span class="file-name">${escapeHtml(f.name)}</span>
         <button class="file-del" onclick="event.stopPropagation(); removeProjectFile('${escapeAttrJs(f.name)}')" title="Delete">✕</button>
       </div>
@@ -44,7 +136,9 @@ function renderProjectFiles() {
 }
 
 async function openProjectFile(name) {
-  await ensureMonacoLoaded();
+  Dock.showCenter('script');
+  await ensureProjectEditor();
+  if (!projMonacoEditor) return;
   const res = await EngineBridge.readProjectFile(name);
   if (!res || !res.ok) return;
   currentProjFile = name;
@@ -75,7 +169,7 @@ async function removeProjectFile(name) {
   if (!res || !res.ok) return;
   if (currentProjFile === name) {
     currentProjFile = null;
-    projMonacoEditor.setValue('');
+    if (projMonacoEditor) projMonacoEditor.setValue('');
     document.getElementById('monaco-container').style.display = 'none';
     document.getElementById('monaco-placeholder').style.display = 'flex';
     document.getElementById('proj-status').textContent = 'No file open';
@@ -86,8 +180,15 @@ async function removeProjectFile(name) {
 
 // ─────────────── SYSTEM EXPLORER ───────────────
 
+async function resolveDefaultSysDir() {
+  const srcDir = await EngineBridge.fsSrcDir();
+  if (srcDir && srcDir.ok && srcDir.path) return srcDir.path;
+  const homeDir = await EngineBridge.fsHomeDir();
+  if (homeDir && homeDir.ok && homeDir.path) return homeDir.path;
+  return '';
+}
+
 async function openSysPanel() {
-  document.getElementById('panel-sys').classList.add('open');
   ensureMonacoLoaded().then(() => {
     if (!sysMonacoEditor) {
       const toolbarEl = document.getElementById('sys-editor-toolbar');
@@ -99,20 +200,22 @@ async function openSysPanel() {
     }
   }).catch(err => console.error(err));
 
-  if (!sysCurrentDir) {
-    const home = await EngineBridge.fsHomeDir();
-    if (home && home.ok) await sysListDir(home.path);
-  } else {
-    await sysListDir(sysCurrentDir);
-  }
+  const targetDir = sysCurrentDir || await resolveDefaultSysDir();
+  await sysListDir(targetDir);
 }
 
 async function sysListDir(path) {
-  const res = await EngineBridge.fsListDir(path);
-  if (!res || !res.ok) return;
+  const res = await EngineBridge.fsListDir(path || '');
+  if (!res || !res.ok) {
+    const list = document.getElementById('sys-file-list');
+    if (list) {
+      list.innerHTML = `<div class="explorer-empty">No se pudo listar "${escapeHtml(path || 'src')}".</div>`;
+    }
+    return;
+  }
   sysCurrentDir = res.path;
   sysParentDir = res.parent;
-  sysEntriesCache = res.entries;
+  sysEntriesCache = res.entries || [];
   document.getElementById('sys-path-bar').textContent = sysCurrentDir || '';
   renderSysFileList();
 }
@@ -165,46 +268,7 @@ async function sysSaveCurrentFile() {
   setTimeout(() => msg.classList.remove('show'), 1800);
 }
 
-// ─────────────── DRAG & DROP WIDGETS ───────────────
-
-function makeDraggable(widgetEl) {
-  const handle = widgetEl.querySelector('.widget-handle');
-  let dragging = false, offsetX = 0, offsetY = 0;
-
-  function onMouseMove(e) {
-    if (!dragging) return;
-    const layer = document.getElementById('floating-layer');
-    const lr = layer.getBoundingClientRect();
-    let x = e.clientX - lr.left - offsetX;
-    let y = e.clientY - lr.top - offsetY;
-    x = Math.max(0, Math.min(x, layer.clientWidth - widgetEl.offsetWidth));
-    y = Math.max(0, Math.min(y, layer.clientHeight - widgetEl.offsetHeight));
-    widgetEl.style.left = `${x}px`;
-    widgetEl.style.top = `${y}px`;
-    widgetEl.style.right = 'auto';
-  }
-
-  function onMouseUp() {
-    dragging = false;
-    widgetEl.classList.remove('dragging');
-    window.removeEventListener('mousemove', onMouseMove);
-    window.removeEventListener('mouseup', onMouseUp);
-  }
-
-  handle.addEventListener('mousedown', (e) => {
-    if (e.target.closest('button')) return;
-    dragging = true;
-    widgetEl.classList.add('dragging');
-    const rect = widgetEl.getBoundingClientRect();
-    offsetX = e.clientX - rect.left;
-    offsetY = e.clientY - rect.top;
-    e.preventDefault();
-    window.addEventListener('mousemove', onMouseMove);
-    window.addEventListener('mouseup', onMouseUp);
-  });
-}
-
-// ─────────────── HOT-RELOAD (F9) & GLOBAL SHORTCUTS ───────────────
+// ─────────────── HOT-RELOAD (F9), RUN & ATAJOS GLOBALES ───────────────
 
 function triggerHotReload() {
   const sent = EngineBridge.sendToEngine({ cmd: 'hot_reload' });
@@ -217,28 +281,46 @@ document.addEventListener('keydown', (e) => {
     triggerHotReload();
   }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-    const projOpen = document.getElementById('panel-project').classList.contains('open');
-    const sysOpen = document.getElementById('panel-sys').classList.contains('open');
-    if (projOpen || sysOpen) {
-      e.preventDefault();
-      if (projOpen) saveProjectFile();
-      if (sysOpen) sysSaveCurrentFile();
-    }
+    e.preventDefault();
+    if (Dock.center === 'scene') saveScene();
+    else if (Dock.center === 'script') saveProjectFile();
+    else if (Dock.center === 'system') sysSaveCurrentFile();
   }
 });
 
 window.addEventListener('resize', () => {
+  SceneView.resize();
   NodeCanvas.resize();
-  if (projMonacoEditor) projMonacoEditor.layout();
-  if (sysMonacoEditor) sysMonacoEditor.layout();
+  TerminalDrawer.fit();
 });
 
 // ─────────────── BOOTSTRAP ───────────────
 
-document.addEventListener('DOMContentLoaded', () => {
-  // Panels
-  document.getElementById('btn-open-project').addEventListener('click', openProjectPanel);
-  document.getElementById('btn-close-project').addEventListener('click', () => document.getElementById('panel-project').classList.remove('open'));
+document.addEventListener('DOMContentLoaded', async () => {
+  Dock.bind();
+
+  // Scene
+  document.getElementById('btn-scene-load').addEventListener('click', loadScene);
+  document.getElementById('btn-scene-save').addEventListener('click', saveScene);
+  const scenePathInput = document.getElementById('scene-path');
+  if (scenePathInput) {
+    scenePathInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') loadScene(); });
+  }
+  const sceneSelect = document.getElementById('scene-level-select');
+  if (sceneSelect) {
+    sceneSelect.addEventListener('change', async () => {
+      if (!sceneSelect.value) return;
+      if (scenePathInput) scenePathInput.value = sceneSelect.value;
+      await loadScene();
+    });
+  }
+
+  const crowbarBtn = document.getElementById('btn-crowbar');
+  if (crowbarBtn) crowbarBtn.style.display = 'none';
+
+  Level.on(updateSceneStatus);
+
+  // Project / System
   document.getElementById('btn-save-proj').addEventListener('click', saveProjectFile);
   document.getElementById('btn-new-proj-file').addEventListener('click', async () => {
     const name = prompt('Nombre del archivo (ej. sector_02.lua):');
@@ -246,63 +328,40 @@ document.addEventListener('DOMContentLoaded', () => {
     const res = await EngineBridge.createProjectFile(name);
     if (res && res.ok) { await refreshProjectFiles(); openProjectFile(name); }
   });
-
-  document.getElementById('btn-open-sys').addEventListener('click', openSysPanel);
-  document.getElementById('btn-close-sys').addEventListener('click', () => document.getElementById('panel-sys').classList.remove('open'));
   document.getElementById('btn-sys-save').addEventListener('click', sysSaveCurrentFile);
   document.getElementById('btn-sys-up').addEventListener('click', () => { if (sysParentDir) sysListDir(sysParentDir); });
   document.getElementById('btn-sys-home').addEventListener('click', async () => {
-    const h = await EngineBridge.fsHomeDir();
-    if (h && h.ok) sysListDir(h.path);
+    const dir = await resolveDefaultSysDir();
+    if (dir) sysListDir(dir);
   });
-
-  // Explorer sidebar toggles
   document.querySelectorAll('.explorer-sidebar-toggle').forEach(btn => {
     btn.addEventListener('click', () => {
       const sb = document.getElementById(btn.dataset.target);
       const collapsed = sb.classList.toggle('collapsed');
       btn.textContent = collapsed ? '▶' : '◀';
-      setTimeout(() => NodeCanvas.resize(), 250);
     });
   });
 
-  // Left Hierarchy collapse
-  let hierarchyCollapsed = false;
-  document.getElementById('sidebar-collapse').addEventListener('click', () => {
-    const col = document.getElementById('col-hierarchy');
-    const cols = document.getElementById('columns');
-    hierarchyCollapsed = !hierarchyCollapsed;
-    if (hierarchyCollapsed) {
-      cols.style.gridTemplateColumns = '52px 1fr 280px';
-      col.style.padding = '16px 8px';
-      col.querySelectorAll('.col-title, .entity-box, .hint-desc, #entity-list, .btn-add').forEach(el => el.style.display = 'none');
-      document.getElementById('sidebar-collapse').textContent = '→';
-    } else {
-      cols.style.gridTemplateColumns = '260px 1fr 280px';
-      col.style.padding = '16px';
-      col.querySelectorAll('.col-title, .entity-box, .hint-desc, #entity-list, .btn-add').forEach(el => el.style.display = '');
-      document.getElementById('sidebar-collapse').textContent = '←';
-    }
-    setTimeout(() => NodeCanvas.resize(), 250);
-  });
-
-  // Floating widgets
-  document.querySelectorAll('.widget').forEach(makeDraggable);
-  document.querySelectorAll('.widget-collapse-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const w = document.getElementById(btn.dataset.widget);
-      w.classList.toggle('collapsed');
-      btn.textContent = w.classList.contains('collapsed') ? '▸' : '▾';
-    });
-  });
-
-  // Topbar Hot-Reload
+  // Topbar
   document.getElementById('btn-hot-reload').addEventListener('click', triggerHotReload);
+  document.getElementById('btn-run').addEventListener('click', runGame);
 
-  // Init modules
+  // Modulos
   Hierarchy.bindEvents();
   Inspector.bindEvents();
+  SceneView.bindEvents();
   NodeCanvas.bindEvents();
   TerminalDrawer.bindEvents();
   EngineBridge.connectRuntimeWS();
+
+  await refreshLevelOptions();
+  const pathInput = document.getElementById('scene-path');
+  if (pathInput && !pathInput.value) pathInput.value = Level.path;
+
+  // Nivel: intenta leer el archivo; si no hay backend, arranca con un nivel demo
+  const ok = await Level.load(Level.path);
+  if (!ok) Level.loadDemo();
+  updateSceneStatus();
+  SceneView.focusSelected();
+  refreshProjectFiles();
 });

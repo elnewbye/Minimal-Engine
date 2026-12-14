@@ -1,6 +1,8 @@
 #include "LevelLoader.h"
 #include "Display.h"
+#include "../../game/tools/MeshKit.h"
 #include "../../game/tools/PhysicsKit.h"
+#include "../../game/tools/DrawKit.h"
 #include "Game.h"
 #include "rlgl.h"
 #include <raymath.h>
@@ -17,15 +19,241 @@ namespace {
 
 struct CachedModelEntry {
     Model model{};
+    BoundingBox bounds{ { -0.5f, -0.5f, -0.5f }, { 0.5f, 0.5f, 0.5f } };
     Vector3 modelSize = { 1.0f, 1.0f, 1.0f };
     std::vector<float> meshVertices;
     std::vector<uint32_t> meshIndices;
     bool valid = false;
 };
 
+struct CachedTextureEntry {
+    Texture2D texture{};
+    bool valid = false;
+};
+
+struct ViewConeData {
+    Vector3 camPos;
+    Vector3 camForward;
+    float cosHalf;
+    float sinHalf;
+};
+
+struct MtlMaterialInfo {
+    Color       diffuseColor = WHITE;
+    bool        hasDiffuseColor = false;
+    std::string diffuseMapPath;
+};
+
+struct SavedLightEntry {
+    Vector3 pos{ 0.0f, 5.0f, 0.0f };
+    Color   color{ 255, 255, 255, 255 };
+    float   intensity = 1.0f;
+};
+
 std::vector<CachedModelEntry> s_modelEntries;
 std::unordered_map<std::string, int> s_modelPathToIndex;
 
+std::vector<CachedTextureEntry> s_textureEntries;
+std::unordered_map<std::string, int> s_texturePathToIndex;
+
+std::vector<std::string> s_meshKitMaterialNames;
+std::vector<SavedLightEntry> s_savedLights;
+
+// Trims whitespace and quotes, returning an empty string for none or null placeholders.
+std::string NormalizeTexturePath(const std::string &raw) {
+    size_t a = raw.find_first_not_of(" \t\r\n");
+    if (a == std::string::npos) return "";
+    size_t b = raw.find_last_not_of(" \t\r\n");
+    std::string trimmed = raw.substr(a, b - a + 1);
+    if (!trimmed.empty() && trimmed.front() == '"' && trimmed.back() == '"' && trimmed.size() >= 2) {
+        trimmed = trimmed.substr(1, trimmed.size() - 2);
+    }
+    if (trimmed == "-" || trimmed == "none" || trimmed == "null") return "";
+    return trimmed;
+}
+
+// Converts uppercase ASCII letters in a string to lowercase.
+std::string ToLowerAscii(std::string s) {
+    for (char &c : s) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    return s;
+}
+
+// Checks whether a file path ends with the given lowercase extension.
+bool HasExtension(const std::string &path, const char *extLower) {
+    std::string lower = ToLowerAscii(path);
+    std::string ext(extLower);
+    if (lower.size() < ext.size()) return false;
+    return lower.compare(lower.size() - ext.size(), ext.size(), ext) == 0;
+}
+
+// Replaces the file extension of a path or appends it if none exists.
+std::string ReplaceExtension(const std::string &path, const char *newExt) {
+    size_t slash = path.find_last_of("/\\");
+    size_t dot = path.find_last_of('.');
+    if (dot == std::string::npos || (slash != std::string::npos && dot < slash)) {
+        return path + newExt;
+    }
+    return path.substr(0, dot) + newExt;
+}
+
+// Returns the directory prefix from a file path, including the trailing slash.
+std::string GetDirectoryName(const std::string &filePath) {
+    size_t pos = filePath.find_last_of("/\\");
+    return (pos == std::string::npos) ? "" : filePath.substr(0, pos + 1);
+}
+
+// Resolves a relative asset path directly or relative to a base directory.
+std::string ResolveRelativePath(const std::string &baseDir, const std::string &relPath) {
+    std::string clean = NormalizeTexturePath(relPath);
+    if (clean.empty()) return "";
+    if (FileExists(clean.c_str())) return clean;
+    if (!baseDir.empty()) {
+        std::string joined = baseDir + clean;
+        if (FileExists(joined.c_str())) return joined;
+    }
+    return clean;
+}
+
+// Parses the diffuse color and diffuse map from the first material in an MTL file.
+bool ParseMtlFirstMaterial(const std::string &mtlPath, MtlMaterialInfo &outInfo) {
+    if (mtlPath.empty() || !FileExists(mtlPath.c_str())) return false;
+
+    std::ifstream in(mtlPath);
+    if (!in.is_open()) return false;
+
+    std::string baseDir = GetDirectoryName(mtlPath);
+    std::string line;
+    bool foundAny = false;
+
+    while (std::getline(in, line)) {
+        size_t a = line.find_first_not_of(" \t\r\n");
+        if (a == std::string::npos) continue;
+        std::string t = line.substr(a);
+        if (t.empty() || t[0] == '#') continue;
+
+        std::istringstream iss(t);
+        std::string token;
+        iss >> token;
+
+        if (token == "newmtl") {
+            if (foundAny) break;
+            foundAny = true;
+        } else if (token == "Kd") {
+            float r = 1.0f, g = 1.0f, b = 1.0f;
+            if (iss >> r >> g >> b) {
+                outInfo.diffuseColor = Color{
+                    static_cast<unsigned char>(std::clamp(r, 0.0f, 1.0f) * 255.0f),
+                    static_cast<unsigned char>(std::clamp(g, 0.0f, 1.0f) * 255.0f),
+                    static_cast<unsigned char>(std::clamp(b, 0.0f, 1.0f) * 255.0f),
+                    255
+                };
+                outInfo.hasDiffuseColor = true;
+                foundAny = true;
+            }
+        } else if (token == "map_Kd") {
+            std::string rest;
+            std::getline(iss, rest);
+            std::string resolved = ResolveRelativePath(baseDir, rest);
+            if (!resolved.empty()) {
+                outInfo.diffuseMapPath = resolved;
+                foundAny = true;
+            }
+        }
+    }
+    return foundAny;
+}
+
+// Loads and caches a texture (resolving MTL files if needed) and returns its cache index.
+int GetOrLoadTextureCached(const std::string &rawPath) {
+    std::string texPath = NormalizeTexturePath(rawPath);
+    if (texPath.empty()) return -1;
+
+    if (HasExtension(texPath, ".mtl")) {
+        MtlMaterialInfo mtl{};
+        if (ParseMtlFirstMaterial(texPath, mtl) && !mtl.diffuseMapPath.empty()) {
+            texPath = mtl.diffuseMapPath;
+        } else {
+            return -1;
+        }
+    }
+
+    auto it = s_texturePathToIndex.find(texPath);
+    if (it != s_texturePathToIndex.end()) {
+        return it->second;
+    }
+
+    CachedTextureEntry entry{};
+    if (!FileExists(texPath.c_str())) {
+        TraceLog(LOG_WARNING, "LevelLoader: Texture not found '%s'", texPath.c_str());
+        int idx = static_cast<int>(s_textureEntries.size());
+        s_textureEntries.push_back(entry);
+        s_texturePathToIndex[texPath] = idx;
+        return idx;
+    }
+
+    Texture2D tex = LoadTexture(texPath.c_str());
+    if (tex.id == 0) {
+        TraceLog(LOG_WARNING, "LevelLoader: Failed to load texture '%s'", texPath.c_str());
+        int idx = static_cast<int>(s_textureEntries.size());
+        s_textureEntries.push_back(entry);
+        s_texturePathToIndex[texPath] = idx;
+        return idx;
+    }
+
+    entry.texture = tex;
+    entry.valid = true;
+
+    int idx = static_cast<int>(s_textureEntries.size());
+    s_textureEntries.push_back(entry);
+    s_texturePathToIndex[texPath] = idx;
+    return idx;
+}
+
+// Returns a pointer to a valid cached texture entry by index, or nullptr if invalid.
+const CachedTextureEntry *GetTextureEntry(int index) {
+    if (index < 0 || index >= static_cast<int>(s_textureEntries.size())) return nullptr;
+    return s_textureEntries[index].valid ? &s_textureEntries[index] : nullptr;
+}
+
+// Registers and returns a DrawKit material name based on the entity's texture or color.
+const char *GetOrRegisterMeshKitMaterial(const LevelEntity &ent) {
+    if (ent.texturePath.empty()) {
+        return ent.surfaceTag.empty() ? "default" : ent.surfaceTag.c_str();
+    }
+
+    std::string resolvedTex = ent.texturePath;
+    Color resolvedColor = ent.color;
+    if (HasExtension(resolvedTex, ".mtl")) {
+        MtlMaterialInfo mtl{};
+        if (ParseMtlFirstMaterial(resolvedTex, mtl)) {
+            if (!mtl.diffuseMapPath.empty()) resolvedTex = mtl.diffuseMapPath;
+            if (mtl.hasDiffuseColor) resolvedColor = mtl.diffuseColor;
+        }
+    }
+
+    const char *validTex = (!resolvedTex.empty() && FileExists(resolvedTex.c_str())) ? resolvedTex.c_str() : nullptr;
+    std::string matName = "lvl_" + (validTex ? std::string(validTex) : std::string("color"));
+    DrawKit_SetMaterial(matName.c_str(), validTex, resolvedColor, 1.0f);
+    s_meshKitMaterialNames.push_back(std::move(matName));
+    return s_meshKitMaterialNames.back().c_str();
+}
+
+// Unloads all cached GPU textures and clears the texture cache tables.
+void ClearTextureCache() {
+    for (auto &entry : s_textureEntries) {
+        if (entry.valid && entry.texture.id != 0) {
+            UnloadTexture(entry.texture);
+            entry.texture = {};
+            entry.valid = false;
+        }
+    }
+    s_textureEntries.clear();
+    s_texturePathToIndex.clear();
+}
+
+// Copies vertex positions and triangle indices from a model into a cache entry for collisions.
 void ExtractMeshCollisionData(const Model& m, CachedModelEntry& out) {
     out.meshVertices.clear();
     out.meshIndices.clear();
@@ -57,6 +285,7 @@ void ExtractMeshCollisionData(const Model& m, CachedModelEntry& out) {
     }
 }
 
+// Loads and caches a 3D model along with its bounds, size, and collision mesh data.
 int GetOrLoadModelCached(const std::string &modelPath) {
     if (modelPath.empty()) return -1;
 
@@ -67,7 +296,7 @@ int GetOrLoadModelCached(const std::string &modelPath) {
 
     CachedModelEntry entry{};
     if (!FileExists(modelPath.c_str())) {
-        TraceLog(LOG_WARNING, "LevelLoader: Modelo no encontrado '%s'", modelPath.c_str());
+        TraceLog(LOG_WARNING, "LevelLoader: Model not found '%s'", modelPath.c_str());
         int idx = static_cast<int>(s_modelEntries.size());
         s_modelEntries.push_back(entry);
         s_modelPathToIndex[modelPath] = idx;
@@ -76,7 +305,7 @@ int GetOrLoadModelCached(const std::string &modelPath) {
 
     Model m = LoadModel(modelPath.c_str());
     if (m.meshCount <= 0 || !m.meshes) {
-        TraceLog(LOG_WARNING, "LevelLoader: Modelo sin meshes '%s'", modelPath.c_str());
+        TraceLog(LOG_WARNING, "LevelLoader: Model has no meshes '%s'", modelPath.c_str());
         if (m.meshes || m.materials) {
             UnloadModel(m);
         }
@@ -84,6 +313,21 @@ int GetOrLoadModelCached(const std::string &modelPath) {
         s_modelEntries.push_back(entry);
         s_modelPathToIndex[modelPath] = idx;
         return idx;
+    }
+
+    if (m.materialCount > 0 && m.materials &&
+        m.materials[0].maps[MATERIAL_MAP_DIFFUSE].texture.id == 0) {
+        std::string companionMtl = ReplaceExtension(modelPath, ".mtl");
+        MtlMaterialInfo mtl{};
+        if (ParseMtlFirstMaterial(companionMtl, mtl) && !mtl.diffuseMapPath.empty()) {
+            int texIdx = GetOrLoadTextureCached(mtl.diffuseMapPath);
+            const CachedTextureEntry *texEntry = GetTextureEntry(texIdx);
+            if (texEntry && texEntry->valid) {
+                for (int i = 0; i < m.materialCount; ++i) {
+                    SetMaterialTexture(&m.materials[i], MATERIAL_MAP_DIFFUSE, texEntry->texture);
+                }
+            }
+        }
     }
 
     BoundingBox totalBox = GetMeshBoundingBox(m.meshes[0]);
@@ -97,6 +341,7 @@ int GetOrLoadModelCached(const std::string &modelPath) {
         totalBox.max.z = std::max(totalBox.max.z, mb.max.z);
     }
 
+    entry.bounds = totalBox;
     entry.model = m;
     entry.modelSize = {
         std::max(0.001f, totalBox.max.x - totalBox.min.x),
@@ -112,11 +357,13 @@ int GetOrLoadModelCached(const std::string &modelPath) {
     return idx;
 }
 
+// Returns a pointer to a valid cached model entry by index, or nullptr if invalid.
 const CachedModelEntry *GetModelEntry(int index) {
     if (index < 0 || index >= static_cast<int>(s_modelEntries.size())) return nullptr;
     return s_modelEntries[index].valid ? &s_modelEntries[index] : nullptr;
 }
 
+// Unloads all cached 3D models and clears their collision buffers.
 void ClearModelCache() {
     for (auto &entry : s_modelEntries) {
         if (entry.valid) {
@@ -130,6 +377,7 @@ void ClearModelCache() {
     s_modelPathToIndex.clear();
 }
 
+// Computes hitbox dimensions and bounding radius for an entity from its model or primitive type.
 void ComputeEntityHitbox(LevelEntity &ent, const CachedModelEntry *cachedModel) {
     Vector3 scale = {
         (ent.size.x > 0.0f) ? ent.size.x : 1.0f,
@@ -143,6 +391,13 @@ void ComputeEntityHitbox(LevelEntity &ent, const CachedModelEntry *cachedModel) 
             std::max(0.001f, cachedModel->modelSize.y * scale.y),
             std::max(0.001f, cachedModel->modelSize.z * scale.z)
         };
+    } else if (ent.type == "sphere") {
+        float diam = std::max({ 0.001f, ent.size.x, ent.size.y, ent.size.z });
+        ent.hitboxSize = { diam, diam, diam };
+    } else if (ent.type == "cylinder" || ent.type == "capsule") {
+        float diamXZ = std::max({ 0.001f, ent.size.x, ent.size.z });
+        float hY     = std::max(0.001f, ent.size.y);
+        ent.hitboxSize = { diamXZ, hY, diamXZ };
     } else {
         ent.hitboxSize = {
             std::max(0.001f, ent.size.x),
@@ -151,25 +406,54 @@ void ComputeEntityHitbox(LevelEntity &ent, const CachedModelEntry *cachedModel) 
         };
     }
 
-    float maxAxis = std::max({ ent.hitboxSize.x, ent.hitboxSize.y, ent.hitboxSize.z });
-    ent.hitboxRadius = maxAxis * 0.5f;
+    if (ent.type == "sphere") {
+        ent.hitboxRadius = ent.hitboxSize.x * 0.5f;
+    } else if (ent.type == "cylinder" || ent.type == "capsule") {
+        ent.hitboxRadius = std::max(ent.hitboxSize.x, ent.hitboxSize.z) * 0.5f;
+    } else {
+        float maxAxis = std::max({ ent.hitboxSize.x, ent.hitboxSize.y, ent.hitboxSize.z });
+        ent.hitboxRadius = maxAxis * 0.5f;
+    }
 }
 
+// Maps an entity type and mass to a physics body shape kind.
 PhysBodyKind ResolveBodyKind(const LevelEntity &ent) {
     if (ent.type == "sphere")   return PhysBodyKind::Sphere;
     if (ent.type == "capsule")  return PhysBodyKind::Capsule;
     if (ent.type == "cylinder") return PhysBodyKind::Cylinder;
-    if (ent.type == "mesh")     return PhysBodyKind::Mesh;
+    if (ent.type == "mesh" && ent.mass <= 0.0f) return PhysBodyKind::Mesh;
     return PhysBodyKind::Box;
 }
 
+// Determines whether an entity should be simulated as a dynamic or static physics body.
 PhysMotionType ResolveMotionType(const LevelEntity &ent) {
-    if (ent.mass > 0.0f && ent.type != "mesh") return PhysMotionType::Dynamic;
+    if (ent.mass > 0.0f) return PhysMotionType::Dynamic;
     return PhysMotionType::Static;
 }
 
+// Spawns a static MeshKit body or creates a PhysicsKit body for the given entity.
 uint32_t CreatePhysicsBodyForEntity(const LevelEntity &ent, const CachedModelEntry *cachedModel,
                                     const char *name, uint32_t ownerId) {
+    float sx = (ent.size.x > 0.0f) ? ent.size.x : 1.0f;
+    float sy = (ent.size.y > 0.0f) ? ent.size.y : 1.0f;
+    float sz = (ent.size.z > 0.0f) ? ent.size.z : 1.0f;
+
+    if (ent.hasModel && !ent.modelPath.empty() && cachedModel && cachedModel->valid && ent.mass <= 0.0f) {
+        MeshKitDesc mkDesc{};
+        mkDesc.name         = (name && name[0] != '\0') ? name : ent.modelPath.c_str();
+        mkDesc.modelPath    = ent.modelPath.c_str();
+        mkDesc.material     = GetOrRegisterMeshKitMaterial(ent);
+        mkDesc.pos          = { ent.position.x, ent.position.y, ent.position.z };
+        mkDesc.rotDeg       = { ent.rotation.x, ent.rotation.y, ent.rotation.z };
+        mkDesc.scale        = { sx, sy, sz };
+        mkDesc.staticBody   = true;
+        mkDesc.preset       = MeshCollisionPreset::MeshExact;
+        mkDesc.primaryColor = ent.color;
+        mkDesc.accentColor  = GOLD;
+        MeshKit_Spawn(mkDesc);
+        return 0;
+    }
+
     PhysBodyDesc desc{};
     desc.name     = name;
     desc.kind     = ResolveBodyKind(ent);
@@ -177,22 +461,32 @@ uint32_t CreatePhysicsBodyForEntity(const LevelEntity &ent, const CachedModelEnt
     desc.pos      = PhysVec3{ ent.position.x, ent.position.y, ent.position.z };
     desc.rotDeg   = PhysVec3{ ent.rotation.x, ent.rotation.y, ent.rotation.z };
     desc.size     = PhysVec3{ ent.hitboxSize.x, ent.hitboxSize.y, ent.hitboxSize.z };
-    desc.radius   = std::max(0.05f, ent.hitboxRadius);
-    desc.height   = std::max(0.1f, ent.hitboxSize.y);
+    if (desc.kind == PhysBodyKind::Sphere) {
+        desc.radius = std::max(0.05f, ent.hitboxSize.x * 0.5f);
+        desc.height = desc.radius * 2.0f;
+    } else if (desc.kind == PhysBodyKind::Cylinder || desc.kind == PhysBodyKind::Capsule) {
+        desc.radius = std::max(0.05f, std::max(ent.hitboxSize.x, ent.hitboxSize.z) * 0.5f);
+        desc.height = std::max(0.1f, ent.hitboxSize.y);
+    } else {
+        desc.radius = std::max(0.05f, ent.hitboxRadius);
+        desc.height = std::max(0.1f, ent.hitboxSize.y);
+    }
     desc.mass     = (desc.motion == PhysMotionType::Dynamic) ? ent.mass : 0.0f;
     desc.isSensor = ent.isSensor;
     desc.ownerId  = ownerId;
 
     if (desc.kind == PhysBodyKind::Mesh && cachedModel && cachedModel->valid &&
         !cachedModel->meshVertices.empty() && cachedModel->meshIndices.size() >= 3) {
+        Vector3 localCenter = {
+            (cachedModel->bounds.min.x + cachedModel->bounds.max.x) * 0.5f,
+            (cachedModel->bounds.min.y + cachedModel->bounds.max.y) * 0.5f,
+            (cachedModel->bounds.min.z + cachedModel->bounds.max.z) * 0.5f
+        };
         std::vector<float> scaledVerts(cachedModel->meshVertices.size());
-        float sx = (ent.size.x > 0.0f) ? ent.size.x : 1.0f;
-        float sy = (ent.size.y > 0.0f) ? ent.size.y : 1.0f;
-        float sz = (ent.size.z > 0.0f) ? ent.size.z : 1.0f;
         for (size_t i = 0; i + 2 < cachedModel->meshVertices.size(); i += 3) {
-            scaledVerts[i + 0] = cachedModel->meshVertices[i + 0] * sx;
-            scaledVerts[i + 1] = cachedModel->meshVertices[i + 1] * sy;
-            scaledVerts[i + 2] = cachedModel->meshVertices[i + 2] * sz;
+            scaledVerts[i + 0] = (cachedModel->meshVertices[i + 0] - localCenter.x) * sx;
+            scaledVerts[i + 1] = (cachedModel->meshVertices[i + 1] - localCenter.y) * sy;
+            scaledVerts[i + 2] = (cachedModel->meshVertices[i + 2] - localCenter.z) * sz;
         }
         return PhysicsKit_CreateMeshBody(
             desc,
@@ -206,13 +500,64 @@ uint32_t CreatePhysicsBodyForEntity(const LevelEntity &ent, const CachedModelEnt
     return PhysicsKit_CreateBody(desc);
 }
 
-struct ViewConeData {
-    Vector3 camPos;
-    Vector3 camForward;
-    float cosHalf;
-    float sinHalf;
-};
+// Renders a primitive entity shape using DrawKit with optional texture and tint.
+void DrawPrimitiveWithDrawKit(const LevelEntity &ent, const CachedTextureEntry *texEntry, Color tint) {
+    Quaternion rot = QuaternionFromEuler(
+        ent.rotation.x * DEG2RAD,
+        ent.rotation.y * DEG2RAD,
+        ent.rotation.z * DEG2RAD
+    );
 
+    float sx = (ent.size.x > 0.0f) ? ent.size.x : 1.0f;
+    float sy = (ent.size.y > 0.0f) ? ent.size.y : 1.0f;
+    float sz = (ent.size.z > 0.0f) ? ent.size.z : 1.0f;
+
+    bool hasValidTex = (texEntry && texEntry->valid && texEntry->texture.id != 0);
+    const char *texPath = (hasValidTex && !ent.texturePath.empty() && FileExists(ent.texturePath.c_str()))
+                              ? ent.texturePath.c_str()
+                              : nullptr;
+
+    if (ent.type == "sphere") {
+        float radius = std::max(0.05f, std::max({ sx, sy, sz }) * 0.5f);
+        if (texPath) {
+            DrawKit_DrawSphereFile(ent.position, rot, radius, texPath, tint, false);
+        } else {
+            DrawKit_DrawSphere(ent.position, rot, radius, tint, false);
+        }
+        return;
+    }
+
+    if (ent.type == "cylinder") {
+        float radius = std::max(0.05f, std::max(sx, sz) * 0.5f);
+        float halfHeight = std::max(0.05f, sy * 0.5f);
+        if (texPath) {
+            DrawKit_DrawCylinderFile(ent.position, rot, radius, halfHeight, texPath, tint, false);
+        } else {
+            DrawKit_DrawCylinder(ent.position, rot, radius, halfHeight, tint, false);
+        }
+        return;
+    }
+
+    if (ent.type == "capsule") {
+        float radius = std::max(0.05f, std::max(sx, sz) * 0.5f);
+        float halfHeight = std::max(0.0f, sy * 0.5f - radius);
+        if (texPath) {
+            DrawKit_DrawCapsuleFile(ent.position, rot, radius, halfHeight, texPath, tint, false);
+        } else {
+            DrawKit_DrawCapsule(ent.position, rot, radius, halfHeight, tint, false);
+        }
+        return;
+    }
+
+    Vector3 halfExtents = { sx * 0.5f, sy * 0.5f, sz * 0.5f };
+    if (texPath) {
+        DrawKit_DrawBoxFile(ent.position, rot, halfExtents, texPath, tint, false);
+    } else {
+        DrawKit_DrawBox(ent.position, rot, halfExtents, tint, false);
+    }
+}
+
+// Builds view cone culling parameters from a Camera and screen aspect ratio.
 ViewConeData BuildConeFromCamera(const Camera& camera) {
     ViewConeData out{};
     out.camPos = camera.position;
@@ -232,6 +577,7 @@ ViewConeData BuildConeFromCamera(const Camera& camera) {
     return out;
 }
 
+// Builds view cone culling parameters from current rlgl modelview and projection matrices.
 ViewConeData BuildConeFromMatrices() {
     Matrix mv   = rlGetMatrixModelview();
     Matrix proj = rlGetMatrixProjection();
@@ -254,6 +600,7 @@ ViewConeData BuildConeFromMatrices() {
     return out;
 }
 
+// Tests whether a bounding sphere lies within max distance and inside the view cone.
 bool IsSphereVisibleInCone(const ViewConeData& cone, Vector3 center, float radius, float maxDist) {
     float dx = center.x - cone.camPos.x;
     float dy = center.y - cone.camPos.y;
@@ -280,12 +627,15 @@ bool IsSphereVisibleInCone(const ViewConeData& cone, Vector3 center, float radiu
 
 } // namespace
 
+// Constructs an empty LevelLoader instance.
 LevelLoader::LevelLoader() {}
 
+// Releases all loaded level resources when LevelLoader is destroyed.
 LevelLoader::~LevelLoader() {
     Unload();
 }
 
+// Removes leading and trailing whitespace characters from a string.
 static std::string Trim(const std::string& s) {
     size_t a = s.find_first_not_of(" \t\r\n");
     if (a == std::string::npos) return "";
@@ -293,6 +643,7 @@ static std::string Trim(const std::string& s) {
     return s.substr(a, b - a + 1);
 }
 
+// Parses a #RRGGBB hex color string into an opaque Raylib Color.
 static Color ParseHexColor(const std::string& hexStr) {
     unsigned int hex = 0xFFFFFF;
     size_t hashPos = hexStr.find('#');
@@ -307,8 +658,10 @@ static Color ParseHexColor(const std::string& hexStr) {
     };
 }
 
+// Builds and uploads a combined box mesh chunk for a subset of static entities.
 static RenderChunk BuildChunkMesh(const std::vector<LevelEntity>& objects,
-                                  const std::vector<size_t>& indicesList) {
+                                  const std::vector<size_t>& indicesList,
+                                  int textureIndex) {
     const Vector3 faceVerts[6][4] = {
         { {-0.5f,-0.5f, 0.5f}, { 0.5f,-0.5f, 0.5f}, { 0.5f, 0.5f, 0.5f}, {-0.5f, 0.5f, 0.5f} },
         { { 0.5f,-0.5f,-0.5f}, {-0.5f,-0.5f,-0.5f}, {-0.5f, 0.5f,-0.5f}, { 0.5f, 0.5f,-0.5f} },
@@ -400,12 +753,20 @@ static RenderChunk BuildChunkMesh(const std::vector<LevelEntity>& objects,
     RenderChunk chunk{};
     chunk.model = LoadModelFromMesh(mesh);
     chunk.model.materials[0].maps[MATERIAL_MAP_DIFFUSE].color = WHITE;
+    chunk.textureIndex = textureIndex;
+
+    const CachedTextureEntry *texEntry = GetTextureEntry(textureIndex);
+    if (texEntry && texEntry->valid) {
+        SetMaterialTexture(&chunk.model.materials[0], MATERIAL_MAP_DIFFUSE, texEntry->texture);
+    }
+
     chunk.center = { (bMin.x + bMax.x) * 0.5f, (bMin.y + bMax.y) * 0.5f, (bMin.z + bMax.z) * 0.5f };
     Vector3 ext = { bMax.x - chunk.center.x, bMax.y - chunk.center.y, bMax.z - chunk.center.z };
     chunk.radius = std::sqrt(ext.x * ext.x + ext.y * ext.y + ext.z * ext.z);
     return chunk;
 }
 
+// Creates physics bodies for all static and dynamic level entities and optimizes the broad phase.
 void LevelLoader::RegisterPhysicsBodies() {
     for (size_t i = 0; i < worldObjects.size(); ++i) {
         LevelEntity &ent = worldObjects[i];
@@ -419,8 +780,11 @@ void LevelLoader::RegisterPhysicsBodies() {
         const char *label = ent.modelPath.empty() ? "level_dynamic" : ent.modelPath.c_str();
         ent.physBodyId = CreatePhysicsBodyForEntity(ent, cached, label, baseOwner + static_cast<uint32_t>(i));
     }
+
+    PhysicsKit_OptimizeBroadPhase();
 }
 
+// Updates dynamic entity transforms from their simulated physics body transforms.
 void LevelLoader::SyncPhysics() {
     for (LevelEntity &ent : dynamicObjects) {
         if (ent.physBodyId == 0 || ent.mass <= 0.0f) continue;
@@ -433,12 +797,13 @@ void LevelLoader::SyncPhysics() {
     }
 }
 
+// Loads a level file, parses directives and entities, builds chunks, and registers physics bodies.
 bool LevelLoader::Load(const std::string& filename) {
     Unload();
 
     std::ifstream file(filename);
     if (!file.is_open()) {
-        TraceLog(LOG_WARNING, "LevelLoader: No se pudo abrir %s", filename.c_str());
+        TraceLog(LOG_WARNING, "LevelLoader: Failed to open %s", filename.c_str());
         return false;
     }
 
@@ -466,6 +831,20 @@ bool LevelLoader::Load(const std::string& filename) {
                 worldSettings.seed = (uint32_t)strtoul(Trim(arg1).c_str(), nullptr, 10);
             } else if (directive == "@generator" && std::getline(ss, arg1, '|')) {
                 worldSettings.generatorScript = Trim(arg1);
+            } else if (directive == "@light") {
+                std::string lx, ly, lz, lcol, lint;
+                if (std::getline(ss, lx, '|') &&
+                    std::getline(ss, ly, '|') &&
+                    std::getline(ss, lz, '|') &&
+                    std::getline(ss, lcol, '|')) {
+                    SavedLightEntry light{};
+                    light.pos = { strtof(lx.c_str(), nullptr), strtof(ly.c_str(), nullptr), strtof(lz.c_str(), nullptr) };
+                    light.color = ParseHexColor(lcol);
+                    if (std::getline(ss, lint, '|') && !Trim(lint).empty()) {
+                        light.intensity = strtof(lint.c_str(), nullptr);
+                    }
+                    s_savedLights.push_back(light);
+                }
             }
             continue;
         }
@@ -492,7 +871,7 @@ bool LevelLoader::Load(const std::string& filename) {
             ent.size.z     = strtof(sd.c_str(), nullptr);
             ent.color      = ParseHexColor(hexCol);
 
-            std::string sSurface, sMass, sSensor, sModel, sRot;
+            std::string sSurface, sMass, sSensor, sModel, sRot, sTex;
             if (std::getline(ss, sSurface, '|') && !Trim(sSurface).empty()) {
                 ent.surfaceTag = Trim(sSurface);
             }
@@ -514,6 +893,42 @@ bool LevelLoader::Load(const std::string& filename) {
                 if (std::getline(rss, rx, ',') && std::getline(rss, ry, ',') && std::getline(rss, rz, ',')) {
                     ent.rotation = { strtof(rx.c_str(), nullptr), strtof(ry.c_str(), nullptr), strtof(rz.c_str(), nullptr) };
                 }
+            }
+            if (std::getline(ss, sTex, '|')) {
+                ent.texturePath = NormalizeTexturePath(sTex);
+            }
+
+            if (HasExtension(ent.modelPath, ".mtl")) {
+                MtlMaterialInfo mtl{};
+                if (ParseMtlFirstMaterial(ent.modelPath, mtl)) {
+                    if (ent.texturePath.empty() && !mtl.diffuseMapPath.empty()) {
+                        ent.texturePath = mtl.diffuseMapPath;
+                    }
+                    if (mtl.hasDiffuseColor && Trim(hexCol).empty()) {
+                        ent.color = mtl.diffuseColor;
+                    }
+                    std::string objCandidate = ReplaceExtension(ent.modelPath, ".obj");
+                    if (FileExists(objCandidate.c_str())) {
+                        ent.modelPath = objCandidate;
+                    } else {
+                        ent.modelPath.clear();
+                    }
+                }
+            } else if (!ent.modelPath.empty()) {
+                std::string companionMtl = ReplaceExtension(ent.modelPath, ".mtl");
+                MtlMaterialInfo mtl{};
+                if (ParseMtlFirstMaterial(companionMtl, mtl)) {
+                    if (ent.texturePath.empty() && !mtl.diffuseMapPath.empty()) {
+                        ent.texturePath = mtl.diffuseMapPath;
+                    }
+                    if (mtl.hasDiffuseColor && Trim(hexCol).empty()) {
+                        ent.color = mtl.diffuseColor;
+                    }
+                }
+            }
+
+            if (!ent.texturePath.empty()) {
+                ent.cachedTextureIndex = GetOrLoadTextureCached(ent.texturePath);
             }
 
             const CachedModelEntry *cachedModel = nullptr;
@@ -537,11 +952,12 @@ bool LevelLoader::Load(const std::string& filename) {
     BuildBatchedChunks();
     RegisterPhysicsBodies();
 
-    TraceLog(LOG_INFO, "LevelLoader: %d estáticos (%d chunks GPU) + %d dinámicos/sensores/modelos",
-             (int)worldObjects.size(), (int)batchedChunks.size(), (int)dynamicObjects.size());
+    TraceLog(LOG_INFO, "LevelLoader: %d static (%d GPU chunks) + %d dynamic/sensors/models + %d lights",
+             (int)worldObjects.size(), (int)batchedChunks.size(), (int)dynamicObjects.size(), (int)s_savedLights.size());
     return true;
 }
 
+// Writes world settings, saved lights, and entities out to a level file.
 bool LevelLoader::Save(const std::string& filename) const {
     std::ofstream out(filename);
     if (!out.is_open()) return false;
@@ -553,17 +969,25 @@ bool LevelLoader::Save(const std::string& filename) const {
     if (!worldSettings.generatorScript.empty()) {
         out << "@generator | " << worldSettings.generatorScript << "\n";
     }
+    for (const auto& light : s_savedLights) {
+        char hexBuf[16];
+        snprintf(hexBuf, sizeof(hexBuf), "#%02X%02X%02X", light.color.r, light.color.g, light.color.b);
+        out << "@light | " << light.pos.x << " | " << light.pos.y << " | " << light.pos.z
+            << " | " << hexBuf << " | " << light.intensity << "\n";
+    }
     out << "\n";
 
     auto writeEntity = [&](const LevelEntity& e) {
         char hexBuf[16];
         snprintf(hexBuf, sizeof(hexBuf), "#%02X%02X%02X", e.color.r, e.color.g, e.color.b);
+        std::string texOut = e.texturePath.empty() ? "-" : e.texturePath;
         out << e.type << " | "
             << e.position.x << " | " << e.position.y << " | " << e.position.z << " | "
             << e.size.x     << " | " << e.size.y     << " | " << e.size.z     << " | "
             << hexBuf       << " | " << e.surfaceTag << " | " << e.mass       << " | "
             << (e.isSensor ? 1 : 0) << " | " << e.modelPath << " | "
-            << e.rotation.x << "," << e.rotation.y << "," << e.rotation.z << "\n";
+            << e.rotation.x << "," << e.rotation.y << "," << e.rotation.z << " | "
+            << texOut << "\n";
     };
 
     for (const auto& e : worldObjects)   writeEntity(e);
@@ -571,8 +995,12 @@ bool LevelLoader::Save(const std::string& filename) const {
     return true;
 }
 
+// Groups static boxes by octant and texture into batched GPU mesh chunks.
 void LevelLoader::BuildBatchedChunks() {
     for (auto& chunk : batchedChunks) {
+        if (chunk.textureIndex >= 0 && chunk.model.materialCount > 0 && chunk.model.materials) {
+            chunk.model.materials[0].maps[MATERIAL_MAP_DIFFUSE].texture.id = 0;
+        }
         UnloadModel(chunk.model);
     }
     batchedChunks.clear();
@@ -590,30 +1018,106 @@ void LevelLoader::BuildBatchedChunks() {
     centroid.y *= invN;
     centroid.z *= invN;
 
-    std::vector<size_t> octants[8];
+    std::unordered_map<uint64_t, std::vector<size_t>> buckets;
     for (size_t i = 0; i < worldObjects.size(); i++) {
-        const auto& p = worldObjects[i].position;
-        int oct = ((p.x >= centroid.x) ? 1 : 0)
-                | ((p.y >= centroid.y) ? 2 : 0)
-                | ((p.z >= centroid.z) ? 4 : 0);
-        octants[oct].push_back(i);
+        const auto& obj = worldObjects[i];
+        const auto& p = obj.position;
+        uint64_t oct = ((p.x >= centroid.x) ? 1ULL : 0ULL)
+                     | ((p.y >= centroid.y) ? 2ULL : 0ULL)
+                     | ((p.z >= centroid.z) ? 4ULL : 0ULL);
+        uint64_t texKey = static_cast<uint64_t>(static_cast<uint32_t>(obj.cachedTextureIndex + 1));
+        uint64_t bucketKey = (oct << 32) | texKey;
+        buckets[bucketKey].push_back(i);
     }
 
     const size_t MAX_BOXES_PER_CHUNK = 2500;
-    for (int o = 0; o < 8; o++) {
-        if (octants[o].empty()) continue;
-        for (size_t start = 0; start < octants[o].size(); start += MAX_BOXES_PER_CHUNK) {
-            size_t end = std::min(octants[o].size(), start + MAX_BOXES_PER_CHUNK);
-            std::vector<size_t> slice(octants[o].begin() + start, octants[o].begin() + end);
-            batchedChunks.push_back(BuildChunkMesh(worldObjects, slice));
+    for (auto& kv : buckets) {
+        int texIdx = static_cast<int>(kv.first & 0xFFFFFFFFULL) - 1;
+        auto& group = kv.second;
+        for (size_t start = 0; start < group.size(); start += MAX_BOXES_PER_CHUNK) {
+            size_t end = std::min(group.size(), start + MAX_BOXES_PER_CHUNK);
+            std::vector<size_t> slice(group.begin() + start, group.begin() + end);
+            batchedChunks.push_back(BuildChunkMesh(worldObjects, slice, texIdx));
         }
     }
 }
 
+// Renders visible dynamic entities, 3D models, and sensors inside the camera view cone.
+void LevelLoader::DrawDynamicEntities(Shader vectorShader, const Camera& camera, float maxDist) {
+    bool hasCamera = (Vector3Length(Vector3Subtract(camera.target, camera.position)) > 1e-5f);
+    ViewConeData cone = hasCamera ? BuildConeFromCamera(camera) : BuildConeFromMatrices();
+    Shader activeModelShader = Display_LightingShader();
+
+    for (const auto& ent : dynamicObjects) {
+        float radius = std::max(0.1f, ent.hitboxRadius);
+        if (!IsSphereVisibleInCone(cone, ent.position, radius, maxDist)) continue;
+
+        const CachedTextureEntry *texEntry = GetTextureEntry(ent.cachedTextureIndex);
+
+        if (ent.hasModel && !ent.modelPath.empty()) {
+            const CachedModelEntry *entry = GetModelEntry(ent.cachedModelIndex);
+            if (!entry || !entry->valid) continue;
+
+            if (ent.mass <= 0.0f) continue;
+
+            Model &m = const_cast<CachedModelEntry*>(entry)->model;
+            if (activeModelShader.id > 0 && m.materialCount > 0 && m.materials &&
+                m.materials[0].shader.id != activeModelShader.id) {
+                for (int i = 0; i < m.materialCount; i++) {
+                    m.materials[i].shader = activeModelShader;
+                }
+            }
+
+            if (texEntry && texEntry->valid && m.materialCount > 0 && m.materials) {
+                for (int i = 0; i < m.materialCount; i++) {
+                    m.materials[i].maps[MATERIAL_MAP_DIFFUSE].texture = texEntry->texture;
+                }
+            }
+
+            Vector3 scale = {
+                (ent.size.x > 0.0f) ? ent.size.x : 1.0f,
+                (ent.size.y > 0.0f) ? ent.size.y : 1.0f,
+                (ent.size.z > 0.0f) ? ent.size.z : 1.0f
+            };
+
+            Vector3 localCenter = {
+                (entry->bounds.min.x + entry->bounds.max.x) * 0.5f,
+                (entry->bounds.min.y + entry->bounds.max.y) * 0.5f,
+                (entry->bounds.min.z + entry->bounds.max.z) * 0.5f
+            };
+
+            Matrix matCenter = MatrixTranslate(-localCenter.x, -localCenter.y, -localCenter.z);
+            Matrix matScale  = MatrixScale(scale.x, scale.y, scale.z);
+            Matrix matRot    = MatrixRotateXYZ({
+                ent.rotation.x * DEG2RAD,
+                ent.rotation.y * DEG2RAD,
+                ent.rotation.z * DEG2RAD
+            });
+            Matrix matTrans  = MatrixTranslate(ent.position.x, ent.position.y, ent.position.z);
+
+            m.transform = MatrixMultiply(
+                MatrixMultiply(MatrixMultiply(matCenter, matScale), matRot),
+                matTrans
+            );
+            DrawModel(m, (Vector3){ 0.0f, 0.0f, 0.0f }, 1.0f, ent.color);
+            continue;
+        }
+
+        Color tint = ent.color;
+        if (ent.isSensor) {
+            tint.a = static_cast<unsigned char>(std::min<int>(tint.a, 110));
+        }
+
+        DrawPrimitiveWithDrawKit(ent, texEntry, tint);
+    }
+}
+
+// Draws the level using a default empty camera struct.
 void LevelLoader::Draw(Shader vectorShader) {
     DrawWithCamera(vectorShader, {});
 }
 
+// Sorts and draws visible batched chunks front-to-back followed by dynamic entities.
 void LevelLoader::DrawWithCamera(Shader vectorShader, const Camera& camera) {
     bool hasCamera = (Vector3Length(Vector3Subtract(camera.target, camera.position)) > 1e-5f);
     ViewConeData cone = hasCamera ? BuildConeFromCamera(camera) : BuildConeFromMatrices();
@@ -648,46 +1152,21 @@ void LevelLoader::DrawWithCamera(Shader vectorShader, const Camera& camera) {
             if (chunk.model.materials[0].shader.id != vectorShader.id) {
                 chunk.model.materials[0].shader = vectorShader;
             }
+            const CachedTextureEntry *texEntry = GetTextureEntry(chunk.textureIndex);
+            if (texEntry && texEntry->valid) {
+                chunk.model.materials[0].maps[MATERIAL_MAP_DIFFUSE].texture = texEntry->texture;
+            }
             DrawModel(chunk.model, (Vector3){ 0.0f, 0.0f, 0.0f }, 1.0f, WHITE);
         }
     }
 
-    Shader activeModelShader = Display_LightingShader();
-    for (const auto& ent : dynamicObjects) {
-        if (!ent.hasModel || ent.modelPath.empty()) continue;
-        const CachedModelEntry *entry = GetModelEntry(ent.cachedModelIndex);
-        if (!entry || !entry->valid) continue;
-
-        float radius = std::max(0.1f, ent.hitboxRadius);
-        if (!IsSphereVisibleInCone(cone, ent.position, radius, maxDist)) continue;
-
-        Model &m = const_cast<CachedModelEntry*>(entry)->model;
-        if (activeModelShader.id > 0 && m.materialCount > 0 && m.materials &&
-            m.materials[0].shader.id != activeModelShader.id) {
-            for (int i = 0; i < m.materialCount; i++) {
-                m.materials[i].shader = activeModelShader;
-            }
-        }
-
-        Vector3 scale = {
-            (ent.size.x > 0.0f) ? ent.size.x : 1.0f,
-            (ent.size.y > 0.0f) ? ent.size.y : 1.0f,
-            (ent.size.z > 0.0f) ? ent.size.z : 1.0f
-        };
-
-        Matrix matScale = MatrixScale(scale.x, scale.y, scale.z);
-        Matrix matRot   = MatrixRotateXYZ({
-            ent.rotation.x * DEG2RAD,
-            ent.rotation.y * DEG2RAD,
-            ent.rotation.z * DEG2RAD
-        });
-        Matrix matTrans = MatrixTranslate(ent.position.x, ent.position.y, ent.position.z);
-        m.transform = MatrixMultiply(MatrixMultiply(matScale, matRot), matTrans);
-        DrawModel(m, (Vector3){ 0.0f, 0.0f, 0.0f }, 1.0f, ent.color);
-    }
+    DrawDynamicEntities(vectorShader, camera, maxDist);
 }
 
+// Destroys physics bodies, chunks, entities, caches, and resets world settings.
 void LevelLoader::Unload() {
+    MeshKit_Clear();
+    DrawKit_ClearMaterials();
     for (const auto& ent : worldObjects) {
         if (ent.physBodyId != 0) PhysicsKit_DestroyBody(ent.physBodyId);
     }
@@ -695,11 +1174,17 @@ void LevelLoader::Unload() {
         if (ent.physBodyId != 0) PhysicsKit_DestroyBody(ent.physBodyId);
     }
     for (auto& chunk : batchedChunks) {
+        if (chunk.textureIndex >= 0 && chunk.model.materialCount > 0 && chunk.model.materials) {
+            chunk.model.materials[0].maps[MATERIAL_MAP_DIFFUSE].texture.id = 0;
+        }
         UnloadModel(chunk.model);
     }
     batchedChunks.clear();
     worldObjects.clear();
     dynamicObjects.clear();
+    s_savedLights.clear();
+    s_meshKitMaterialNames.clear();
     worldSettings = LevelWorldSettings{};
     ClearModelCache();
+    ClearTextureCache();
 }

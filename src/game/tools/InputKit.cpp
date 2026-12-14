@@ -4,17 +4,17 @@
 
 namespace {
 
-float s_mouseSens   = 0.0022f; // igual que el valor que usaba Game.cpp
-float s_padLookSpeed = 2.6f;   // rad/s a tope de stick
+float s_mouseSens   = 0.0022f; // Same value previously used by Game.cpp
+float s_padLookSpeed = 2.6f;   // rad/s at full stick deflection
 
-constexpr int NK = 0;   // sin tecla
-constexpr int NM = -1;  // sin boton de mouse
-constexpr int NP = -1;  // sin boton de gamepad
-constexpr int NA = -1;  // sin eje de gamepad
+constexpr int NK = 0;   // No key
+constexpr int NM = -1;  // No mouse button
+constexpr int NP = -1;  // No gamepad button
+constexpr int NA = -1;  // No gamepad axis
 
 using Def = InputKitDef;
 
-//  nombre              tipo          tecla+   tecla-        mouse+                 mouse- gpad btn+                          gpad btn- eje gpad                 escala  trigger
+//  name              type         key+      key-          mouse+                 mouse- gpad btn+                          gpad btn- gpad axis                scale   trigger
 const Def kDefaults[] = {
     { Act::MoveForward, INPUT_AXIS,  KEY_W,    KEY_S,        NM,                    NM,    NP,                               NP,  GAMEPAD_AXIS_LEFT_Y,     -1.0f, false },
     { Act::MoveRight,   INPUT_AXIS,  KEY_D,    KEY_A,        NM,                    NM,    NP,                               NP,  GAMEPAD_AXIS_LEFT_X,      1.0f, false },
@@ -45,6 +45,7 @@ const Def kDefaults[] = {
     { Act::Audio3,         INPUT_PRESS, KEY_THREE, NK, NM, NM, NP, NP, NA, 1.0f, false },
 };
 
+// Defines an input action and applies its default keyboard, mouse, and gamepad bindings.
 void ApplyDefault(const InputKitDef &d) {
     int id = Input_Define(d.name, d.kind);
     Input_BindKey(id, d.keyPos, d.keyNeg);
@@ -55,10 +56,11 @@ void ApplyDefault(const InputKitDef &d) {
 
 } // namespace
 
+// Loads input config, fills in any missing default actions, and saves if needed.
 void InputKit_Init(const char *cfgPath) {
     bool loaded = Input_Load(cfgPath);
 
-    // Completa lo que falte (config inexistente o de una version anterior).
+    // Fill in missing actions (missing config or older config version).
     int added = 0;
     for (const Def &d : kDefaults) {
         if (Input_Find(d.name) < 0) {
@@ -69,10 +71,11 @@ void InputKit_Init(const char *cfgPath) {
 
     if (!loaded || added > 0) Input_Save(cfgPath);
 
-    TraceLog(LOG_INFO, "[InputKit] %s: %d acciones por defecto agregadas | mando: %s",
-             loaded ? "config cargada" : "config nueva", added, InputInputName());
+    TraceLog(LOG_INFO, "[InputKit] %s: %d default actions added | gamepad: %s",
+             loaded ? "config loaded" : "new config", added, InputInputName());
 }
 
+// Computes yaw and pitch look deltas from mouse movement and gamepad right-stick input.
 Vector2 InputKit_Look(float dt, bool mouseActive) {
     Vector2 out = { 0.0f, 0.0f };
     if (mouseActive) {
@@ -85,9 +88,12 @@ Vector2 InputKit_Look(float dt, bool mouseActive) {
     return out;
 }
 
+// Updates the mouse look sensitivity in radians per pixel.
 void InputKit_SetMouseSensitivity(float radiansPerPixel) { if (radiansPerPixel > 0.0f) s_mouseSens = radiansPerPixel; }
+// Updates the gamepad look speed in radians per second.
 void InputKit_SetPadLookSpeed(float radiansPerSecond)    { if (radiansPerSecond > 0.0f) s_padLookSpeed = radiansPerSecond; }
 
+// Registers any missing custom input definitions and saves the config file if any were added.
 void InputKit_Ensure(const InputKitDef *defs, int count, const char *cfgPath) {
     int added = 0;
     for (int i = 0; i < count; i++) {

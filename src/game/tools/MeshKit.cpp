@@ -28,18 +28,22 @@ std::vector<MeshKitEntry>            g_entries;
 std::unordered_map<uint32_t, size_t> g_idToIndex;
 uint32_t                             g_nextId = 1;
 
+// Converts a Raylib Vector3 into a PhysVec3.
 static PhysVec3 ToPhys(Vector3 v) {
     return { v.x, v.y, v.z };
 }
 
+// Converts a PhysVec3 into a Raylib Vector3.
 static Vector3 ToRay(PhysVec3 v) {
     return { v.x, v.y, v.z };
 }
 
+// Converts Euler angles in degrees into a Raylib Quaternion.
 static Quaternion ToQuatDeg(PhysVec3 deg) {
     return QuaternionFromEuler(deg.x * DEG2RAD, deg.y * DEG2RAD, deg.z * DEG2RAD);
 }
 
+// Rotates a local offset vector by Euler angles in degrees.
 static Vector3 RotateLocalOffset(Vector3 localOffset, Vector3 rotDeg) {
     Quaternion q = QuaternionFromEuler(
         rotDeg.x * DEG2RAD,
@@ -49,6 +53,7 @@ static Vector3 RotateLocalOffset(Vector3 localOffset, Vector3 rotDeg) {
     return Vector3RotateByQuaternion(localOffset, q);
 }
 
+// Maps a physics body kind to its corresponding DrawKit debug shape kind.
 static DrawDebugShapeKind ToDebugKind(PhysBodyKind kind) {
     switch (kind) {
         case PhysBodyKind::Sphere:   return DrawDebugShapeKind::Sphere;
@@ -60,10 +65,12 @@ static DrawDebugShapeKind ToDebugKind(PhysBodyKind kind) {
     }
 }
 
+// Returns true if all three components of a Vector3 are finite numbers.
 static bool IsFiniteVec3(Vector3 v) {
     return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
 }
 
+// Creates a rotated box physics body offset from the mesh transform and returns its body ID.
 static uint32_t CreateBoxVolume(
     const char *name,
     Vector3 meshPos,
@@ -87,6 +94,7 @@ static uint32_t CreateBoxVolume(
     return PhysicsKit_CreateBody(bdesc);
 }
 
+// Extracts scaled triangles from a model and creates a mesh physics body without automatic box fallback.
 static uint32_t CreateExactMeshVolume(
     const char *name,
     const Model &model,
@@ -172,10 +180,11 @@ static uint32_t CreateExactMeshVolume(
         triVerts.size() / 3,
         triIndices.data(),
         triIndices.size(),
-        false   // si la malla falla, que MeshKit use su fallback (VertexGrid), no una caja 2x2x2
+        false   // If mesh creation fails, let MeshKit use its VertexGrid fallback instead of a 2x2x2 box
     );
 }
 
+// Builds a heightfield-like grid of box physics bodies from vertex heights across XZ cells.
 static void BuildVertexGridVolumes(
     MeshKitEntry &entry,
     const Model &m,
@@ -243,6 +252,7 @@ static void BuildVertexGridVolumes(
     }
 }
 
+// Constructs physics collision volumes for an entry based on its configured collision preset.
 static void BuildVolumesForEntry(MeshKitEntry &entry) {
     entry.volumes.clear();
 
@@ -271,6 +281,7 @@ static void BuildVolumesForEntry(MeshKitEntry &entry) {
     float midX = (bMin.x + bMax.x) * 0.5f;
     float midZ = (bMin.z + bMax.z) * 0.5f;
 
+    // Appends a box collision volume with the given label, local offset, size, and debug color.
     auto pushBoxVol = [&](const char *suffix, Vector3 localOffset, Vector3 size, Color col) {
         uint32_t bodyId = CreateBoxVolume(
             suffix,
@@ -334,7 +345,7 @@ static void BuildVolumesForEntry(MeshKitEntry &entry) {
                 pushBoxVol("fallback", { midX, bMin.y + h * 0.5f, midZ }, { w, h, d }, entry.desc.primaryColor);
                 break;
             }
-            // Un modelo con cientos de submeshes crearia cientos de cuerpos: usa la rejilla.
+            // A model with hundreds of submeshes would create too many bodies; use the grid instead.
             if (m.meshCount > 64) {
                 BuildVertexGridVolumes(entry, m, bMin, bMax);
                 break;
@@ -391,6 +402,7 @@ static void BuildVolumesForEntry(MeshKitEntry &entry) {
     }
 }
 
+// Destroys physics bodies and deactivates the world piece associated with an entry.
 static void DestroyEntryResources(MeshKitEntry &entry) {
     for (const auto &vol : entry.volumes) {
         if (vol.bodyId != 0) {
@@ -405,6 +417,7 @@ static void DestroyEntryResources(MeshKitEntry &entry) {
     }
 }
 
+// Rebuilds the ID-to-index lookup map after removing an entry.
 static void RebuildMap() {
     g_idToIndex.clear();
     g_idToIndex.reserve(g_entries.size());
@@ -415,12 +428,14 @@ static void RebuildMap() {
 
 } // namespace
 
+// Clears all MeshKit entries and resets the ID counter.
 void MeshKit_Init() {
     g_entries.clear();
     g_idToIndex.clear();
     g_nextId = 1;
 }
 
+// Destroys all spawned MeshKit entries and resets the ID counter.
 void MeshKit_Clear() {
     for (auto &entry : g_entries) {
         DestroyEntryResources(entry);
@@ -430,10 +445,12 @@ void MeshKit_Clear() {
     g_nextId = 1;
 }
 
+// Shuts down MeshKit and releases all entry resources.
 void MeshKit_Shutdown() {
     MeshKit_Clear();
 }
 
+// Spawns a world mesh piece and its collision volumes from desc, returning its ID.
 uint32_t MeshKit_Spawn(const MeshKitDesc &desc) {
     MeshKitEntry entry;
     entry.id     = g_nextId++;
@@ -458,6 +475,7 @@ uint32_t MeshKit_Spawn(const MeshKitDesc &desc) {
     return entry.id;
 }
 
+// Destroys the MeshKit entry with the given ID, returning true if found.
 bool MeshKit_Destroy(uint32_t meshKitId) {
     auto it = g_idToIndex.find(meshKitId);
     if (it == g_idToIndex.end()) return false;
@@ -469,6 +487,7 @@ bool MeshKit_Destroy(uint32_t meshKitId) {
     return true;
 }
 
+// Enables or disables both the world piece and physics bodies for a MeshKit entry.
 bool MeshKit_SetActive(uint32_t meshKitId, bool active) {
     auto it = g_idToIndex.find(meshKitId);
     if (it == g_idToIndex.end()) return false;
@@ -487,10 +506,12 @@ bool MeshKit_SetActive(uint32_t meshKitId, bool active) {
     return true;
 }
 
+// Per-frame update hook for MeshKit entries.
 void MeshKit_Update(float dt) {
     (void)dt;
 }
 
+// Draws wireframe debug shapes for active MeshKit physics volumes.
 void MeshKit_DrawDebug(Color overrideColor) {
     bool useOverride = (overrideColor.a > 0);
     for (const auto &entry : g_entries) {
@@ -518,6 +539,7 @@ void MeshKit_DrawDebug(Color overrideColor) {
     }
 }
 
+// Returns the number of currently registered MeshKit entries.
 size_t MeshKit_Count() {
     return g_entries.size();
 }

@@ -1,23 +1,16 @@
-@gravity | 0.0 | -9.81 | 0.0
-@seed | 420
-@generator | scripts/testbed_gen.lua
-
-# Suelo principal estático (batch GPU + Jolt)
-box | 0.0 | -1.0 | 0.0 | 60.0 | 1.0 | 60.0 | #2E3440 | metal | 0.0 | 0
-
-# Muro de rebote / impacto y paredes laterales
-box |   0.0 | 3.0 | -25.0 | 30.0 | 8.0 |  1.0 | #3B4252 | concreto | 0.0 | 0
-box | -18.0 | 2.5 | -10.0 |  1.0 | 5.0 | 30.0 | #3B4252 | concreto | 0.0 | 0
-box |  18.0 | 2.5 | -10.0 |  1.0 | 5.0 | 30.0 | #3B4252 | concreto | 0.0 | 0
-
-# Pila de cajas para probar estabilidad e impacto
-box | 0.0 | 0.6 | -12.0 | 1.2 | 1.2 | 1.2 | #D08770 | madera | 12.0 | 0
-box | 0.0 | 1.8 | -12.0 | 1.2 | 1.2 | 1.2 | #D08770 | madera | 12.0 | 0
-box | 0.0 | 3.0 | -12.0 | 1.2 | 1.2 | 1.2 | #EBCB8B | metal  | 30.0 | 0
-
-# Bloques y esferas dinámicos iniciales para probar físicas y rebotes
-box    | -3.0 | 6.0 | -5.0 | 1.2 | 1.2 | 1.2 | #D08770 | madera | 15.0 | 0
-box    |  0.0 | 9.0 | -5.0 | 1.2 | 1.2 | 1.2 | #EBCB8B | metal  | 40.0 | 0
-sphere |  3.0 | 7.0 | -5.0 | 1.4 | 1.4 | 1.4 | #A3BE8C | goma   |  5.0 | 0
-sphere | -5.0 | 8.0 | -8.0 | 1.2 | 1.2 | 1.2 | #88C0D0 | goma   |  4.0 | 0
-sphere |  5.0 | 9.5 | -8.0 | 1.5 | 1.5 | 1.5 | #B48EAD | goma   |  7.0 | 0
+box|4|0|1|100|1|100|#64748B|default|0|0||0,0,0|Textures/a.png|box_0
+box|3|0|-28|1|1|1|#E07A5F|default|0|0|bldings/church.obj|0,0,0|Textures/a.png|box_1
+mesh|-12.698|1.299|25.163|20|60|1|#81B29A|default|20|0||91.56,-25.917,-0.248|-|mesh_2
+cylinder|-15.018|0.638|-8.882|1.276|1.531|1.276|#F5F5F5|prop_light|10|0||-126.416,14.34,108.559|Textures/a.png|cylinder_4
+cylinder|-17.472|0.482|-29.403|1|1.2|1|#FFA100|prop|10|0||-41.973,-33.232,-63.525|Textures/a.png|cylinder_5
+cylinder|4.891|0.494|6.107|1|1.2|1|#FFA100|prop|10|0||76.202,-37.281,21.141|Textures/a.png|cylinder_6
+cylinder|-2.618|0.6|11.724|1|1.2|1|#FFA100|prop|10|0||0.211,1.597,-0.009|Textures/a.png|cylinder_7
+box|-5.03|0.5|0.637|1|1.2|1|#FFA100|prop|10|0||-91.113,15.309,-1.043|Textures/a.png|box_8
+box|-5.731|0.6|2.562|1|1.2|1|#FFA100|prop|10|0||0,13.646,0.002|Textures/a.png|box_9
+box|-6.702|0.6|3.3|1|1.2|1|#FFA100|prop|10|0||0,7.212,0|Textures/a.png|box_10
+box|-7.787|0.6|4.005|1|1.2|1|#FFA100|prop|10|0||0,13.518,0|Textures/a.png|box_11
+cylinder|8.95|2.992|3.588|1|1.2|1|#FFA100|prop|10|0||137.569,19.048,72.438|Textures/a.png|cylinder_12
+cylinder|-2.667|2.761|13.48|1|1.2|1|#FFA100|prop|10|0||1.407,-4.25,0.33|Textures/a.png|cylinder_13
+box|-2.203|2.819|11.254|1|1.2|1|#FFA100|prop|10|0||1.408,-0.639,0.445|Textures/a.png|box_14
+cylinder|-0.675|2.858|10.124|1|1.2|1|#FFA100|prop|10|0||1.411,6.579,0.601|Textures/a.png|cylinder_15
+sphere|12.21|0.6|14.899|1|1.2|1|#FFA100|prop|10|0||-23.583,1.217,30.211|Textures/a.png|sphere_16

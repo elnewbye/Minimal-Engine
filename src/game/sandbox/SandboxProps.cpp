@@ -75,42 +75,10 @@ void SbProps_CycleSpawnShape() {
 }
 
 void SbProps_SpawnSelectedAt(Vector3 pos) {
-    switch (s_spawnShapeMode) {
-        case 0:
-            SbProps_SpawnDynamic(PhysBodyKind::Box,      pos, { 0.75f, 0.75f, 0.75f }, 3.0f, WHITE, "perro", nullptr);
-            break;
-        case 1:
-            SbProps_SpawnDynamic(PhysBodyKind::Cylinder, pos, { 0.60f, 0.90f, 0.0f  }, 3.5f, WHITE, "perro", nullptr);
-            break;
-        case 2:
-            SbProps_SpawnDynamic(PhysBodyKind::Sphere,   pos, { 0.75f, 0.0f,  0.0f  }, 2.5f, WHITE, "perro", nullptr);
-            break;
-        case 3:
-            SbProps_SpawnDynamic(PhysBodyKind::Capsule,  pos, { 0.50f, 0.75f, 0.0f  }, 3.0f, WHITE, nullptr, "Textures/a.png");
-            break;
-        default:
-            SbProps_SpawnDynamic(PhysBodyKind::Box,      pos, { 0.75f, 0.75f, 0.75f }, 3.0f, WHITE, "perro", nullptr);
-            break;
-    }
+    (void)pos;
 }
 
 void SbProps_SpawnTestSet() {
-    for (int i = 0; i < 3; ++i) {
-        SbProps_SpawnDynamic(PhysBodyKind::Box, { -4.0f + i * 2.2f, 1.2f, 7.0f },
-                             { 0.75f, 0.75f, 0.75f }, 3.0f, WHITE, "perro", nullptr);
-    }
-    for (int i = 0; i < 3; ++i) {
-        SbProps_SpawnDynamic(PhysBodyKind::Cylinder, { -4.0f + i * 2.2f, 2.2f + i * 0.6f, 4.5f },
-                             { 0.60f, 0.90f, 0.0f }, 3.5f, WHITE, "perro", nullptr);
-    }
-    for (int i = 0; i < 3; ++i) {
-        SbProps_SpawnDynamic(PhysBodyKind::Sphere, { 2.5f + i * 2.2f, 1.5f + i * 0.5f, 7.0f },
-                             { 0.75f, 0.0f, 0.0f }, 2.5f, WHITE, "perro", nullptr);
-    }
-    for (int i = 0; i < 3; ++i) {
-        SbProps_SpawnDynamic(PhysBodyKind::Capsule, { 2.5f + i * 2.2f, 2.0f + i * 0.5f, 4.5f },
-                             { 0.50f, 0.75f, 0.0f }, 3.0f, WHITE, nullptr, "Textures/a.png");
-    }
 }
 
 static void DrawSinglePropOriented(const PhysPropRender &prop, Vector3 pos, Quaternion rot, bool isHeld) {

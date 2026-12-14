@@ -17,6 +17,7 @@ struct MaterialKey {
     float friction    = 0.6f;
     float restitution = 0.15f;
 
+    // Compares two material keys within a small floating-point tolerance.
     bool operator==(const MaterialKey &other) const {
         return std::fabs(friction - other.friction) < 1e-5f &&
                std::fabs(restitution - other.restitution) < 1e-5f;
@@ -24,7 +25,9 @@ struct MaterialKey {
 };
 
 struct MaterialKeyHash {
+    // Hashes quantized friction and restitution values into a MaterialKey hash.
     size_t operator()(const MaterialKey &k) const {
+        // Quantizes a float parameter to fixed-point precision for hashing.
         auto quant = [](float v) -> size_t {
             return static_cast<size_t>(std::llround(static_cast<double>(v) * 10000.0));
         };
@@ -49,14 +52,17 @@ uint32_t g_nextBodyId  = 1;
 float    g_gravityY    = -18.0f;
 bool     g_initialized = false;
 
+// Converts a PhysVec3 into an engine Vec3.
 Engine::Vec3 ToEngVec(PhysVec3 v) {
     return { v.x, v.y, v.z };
 }
 
+// Converts an engine Vec3 into a PhysVec3.
 PhysVec3 ToPhysVec(Engine::Vec3 v) {
     return { v.x, v.y, v.z };
 }
 
+// Converts Euler angles in degrees into a normalized engine quaternion.
 Engine::Quat EulerDegToQuat(PhysVec3 deg) {
     float rx = deg.x * kDegToRad * 0.5f;
     float ry = deg.y * kDegToRad * 0.5f;
@@ -70,6 +76,7 @@ Engine::Quat EulerDegToQuat(PhysVec3 deg) {
     Engine::Quat qy{ 0.0f, sy, 0.0f, cy };
     Engine::Quat qz{ 0.0f, 0.0f, sz, cz };
 
+    // Multiplies two quaternions in Hamilton product order.
     auto mul = [](const Engine::Quat &a, const Engine::Quat &b) -> Engine::Quat {
         return {
             a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
@@ -88,6 +95,7 @@ Engine::Quat EulerDegToQuat(PhysVec3 deg) {
     return q;
 }
 
+// Converts an engine quaternion into Euler angles in degrees.
 PhysVec3 QuatToEulerDeg(const Engine::Quat &q) {
     float sinr_cosp = 2.0f * (q.w * q.x + q.y * q.z);
     float cosr_cosp = 1.0f - 2.0f * (q.x * q.x + q.y * q.y);
@@ -109,6 +117,7 @@ PhysVec3 QuatToEulerDeg(const Engine::Quat &q) {
     };
 }
 
+// Converts a PhysMotionType enum value into an Engine::Physics::MotionType.
 Engine::Physics::MotionType ToEngMotion(PhysMotionType m) {
     switch (m) {
         case PhysMotionType::Static:    return Engine::Physics::MotionType::Static;
@@ -118,6 +127,7 @@ Engine::Physics::MotionType ToEngMotion(PhysMotionType m) {
     }
 }
 
+// Looks up or registers a physics material matching friction and restitution in g_world.
 Engine::MaterialID GetOrRegisterMaterial(float friction, float restitution) {
     if (!g_world) return 0;
     MaterialKey key{ friction, restitution };
@@ -134,6 +144,7 @@ Engine::MaterialID GetOrRegisterMaterial(float friction, float restitution) {
     return id;
 }
 
+// Builds a primitive engine physics shape descriptor from a PhysBodyDesc.
 Engine::Physics::ShapeDesc BuildEngShape(const PhysBodyDesc &desc) {
     Engine::Physics::ShapeDesc sd{};
     switch (desc.kind) {
@@ -172,19 +183,21 @@ Engine::Physics::ShapeDesc BuildEngShape(const PhysBodyDesc &desc) {
     return sd;
 }
 
-
+// Finds a mutable body record by kit body ID, or returns nullptr if not found.
 KitBodyRecord *FindRecord(uint32_t bodyId) {
     auto it = g_idToIndex.find(bodyId);
     if (it == g_idToIndex.end() || it->second >= g_bodies.size()) return nullptr;
     return &g_bodies[it->second];
 }
 
+// Finds a read-only body record by kit body ID, or returns nullptr if not found.
 const KitBodyRecord *FindRecordConst(uint32_t bodyId) {
     auto it = g_idToIndex.find(bodyId);
     if (it == g_idToIndex.end() || it->second >= g_bodies.size()) return nullptr;
     return &g_bodies[it->second];
 }
 
+// Finds the kit body ID corresponding to an active Engine::BodyHandle, or 0 if not found.
 uint32_t FindKitBodyIdByHandle(Engine::BodyHandle handle) {
     if (!handle.IsValid()) return 0;
     for (const auto &rec : g_bodies) {
@@ -197,6 +210,7 @@ uint32_t FindKitBodyIdByHandle(Engine::BodyHandle handle) {
     return 0;
 }
 
+// Updates cached positions, Euler rotations, and linear velocities for active dynamic bodies from g_world.
 void SyncDynamicBodiesFromWorld() {
     if (!g_world) return;
     for (auto &rec : g_bodies) {
@@ -215,6 +229,7 @@ void SyncDynamicBodiesFromWorld() {
 
 } // namespace
 
+// Attaches an external PhysicsWorld instance and applies the current vertical gravity.
 void PhysicsKit_AttachWorld(Engine::Physics::PhysicsWorld *world) {
     PhysicsKit_Clear();
     g_matCache.clear();
@@ -226,6 +241,7 @@ void PhysicsKit_AttachWorld(Engine::Physics::PhysicsWorld *world) {
     }
 }
 
+// Initializes PhysicsKit with a default owned PhysicsWorld if none is attached.
 void PhysicsKit_Init(float gravityY) {
     g_gravityY = gravityY;
 
@@ -238,10 +254,11 @@ void PhysicsKit_Init(float gravityY) {
     g_initialized = true;
 }
 
+// Destroys all tracked physics bodies and resets body IDs.
 void PhysicsKit_Clear() {
     if (g_world) {
         if (g_ownedWorld && g_world == g_ownedWorld.get()) {
-            // Mundo propio: borrado por lotes (mucho mas rapido que cuerpo por cuerpo).
+            // Owned world: batch clear (much faster than destroying bodies one by one).
             g_world->ClearAll();
         } else {
             for (auto &rec : g_bodies) {
@@ -254,10 +271,11 @@ void PhysicsKit_Clear() {
     }
     g_bodies.clear();
     g_idToIndex.clear();
-    // g_matCache NO se limpia aqui: los materiales siguen registrados en el mundo.
+    // g_matCache is NOT cleared here: materials remain registered in the world.
     g_nextBodyId = 1;
 }
 
+// Clears bodies, releases an owned world, and resets PhysicsKit initialization state.
 void PhysicsKit_Shutdown() {
     PhysicsKit_Clear();
     g_matCache.clear();
@@ -266,6 +284,7 @@ void PhysicsKit_Shutdown() {
     g_initialized = false;
 }
 
+// Creates a primitive physics body from desc and returns its kit ID (or 0 on failure).
 uint32_t PhysicsKit_CreateBody(const PhysBodyDesc &desc) {
     if (!g_initialized || !g_world) PhysicsKit_Init(g_gravityY);
     if (!g_world) return 0;
@@ -314,6 +333,7 @@ uint32_t PhysicsKit_CreateBody(const PhysBodyDesc &desc) {
     return kitId;
 }
 
+// Validates and creates a static triangle mesh physics body, with optional box fallback.
 uint32_t PhysicsKit_CreateMeshBody(
     const PhysBodyDesc &desc,
     const float *vertices,
@@ -325,6 +345,7 @@ uint32_t PhysicsKit_CreateMeshBody(
     if (!g_initialized || !g_world) PhysicsKit_Init(g_gravityY);
     if (!g_world) return 0;
 
+    // Creates a fallback box body if allowed, or returns 0 otherwise.
     auto fallback = [&]() -> uint32_t {
         return allowBoxFallback ? PhysicsKit_CreateBody(desc) : 0u;
     };
@@ -347,8 +368,8 @@ uint32_t PhysicsKit_CreateMeshBody(
         engVerts.push_back({ x, y, z });
     }
 
-    // Filtra triangulos invalidos: indices fuera de rango, repetidos, vertices NaN/inf
-    // y triangulos de area ~0 (colineales), que son los que suelen romper la construccion de la malla.
+    // Filters out invalid triangles: out-of-range indices, duplicates, non-finite vertices,
+    // and near-zero-area (collinear) triangles that often break mesh construction.
     std::vector<uint32_t> validIndices;
     validIndices.reserve(indexCount);
     for (size_t i = 0; i + 2 < indexCount; i += 3) {
@@ -376,11 +397,11 @@ uint32_t PhysicsKit_CreateMeshBody(
 
     constexpr size_t kMaxMeshTriangles = 300000;
     if (validIndices.size() < 3) {
-        std::fprintf(stderr, "[PhysicsKit] Malla sin triangulos validos (%s)\n", desc.name ? desc.name : "?");
+        std::fprintf(stderr, "[PhysicsKit] Mesh has no valid triangles (%s)\n", desc.name ? desc.name : "?");
         return fallback();
     }
     if (validIndices.size() / 3 > kMaxMeshTriangles) {
-        std::fprintf(stderr, "[PhysicsKit] Malla demasiado pesada (%zu triangulos, max %zu): %s\n",
+        std::fprintf(stderr, "[PhysicsKit] Mesh too heavy (%zu triangles, max %zu): %s\n",
                      validIndices.size() / 3, kMaxMeshTriangles, desc.name ? desc.name : "?");
         return fallback();
     }
@@ -405,7 +426,7 @@ uint32_t PhysicsKit_CreateMeshBody(
 
     Engine::BodyHandle handle = g_world->CreateBody(bdesc);
     if (!handle.IsValid()) {
-        std::fprintf(stderr, "[PhysicsKit] Jolt no pudo crear la malla (%s)\n", desc.name ? desc.name : "?");
+        std::fprintf(stderr, "[PhysicsKit] Jolt failed to create mesh (%s)\n", desc.name ? desc.name : "?");
         return fallback();
     }
 
@@ -430,6 +451,7 @@ uint32_t PhysicsKit_CreateMeshBody(
     return kitId;
 }
 
+// Destroys a physics body by kit ID and removes its record in O(1) via swap-and-pop.
 bool PhysicsKit_DestroyBody(uint32_t bodyId) {
     auto it = g_idToIndex.find(bodyId);
     if (it == g_idToIndex.end() || it->second >= g_bodies.size()) return false;
@@ -439,7 +461,7 @@ bool PhysicsKit_DestroyBody(uint32_t bodyId) {
         g_world->DestroyBody(g_bodies[idx].handle);
     }
 
-    // Swap-and-pop: O(1) en vez de erase + RebuildIndexMap (O(N)).
+    // Swap-and-pop: O(1) instead of erase + RebuildIndexMap (O(N)).
     size_t last = g_bodies.size() - 1;
     g_idToIndex.erase(it);
     if (idx != last) {
@@ -450,6 +472,7 @@ bool PhysicsKit_DestroyBody(uint32_t bodyId) {
     return true;
 }
 
+// Activates or deactivates a tracked body in both kit state and the physics world.
 bool PhysicsKit_SetActive(uint32_t bodyId, bool active) {
     KitBodyRecord *rec = FindRecord(bodyId);
     if (!rec) return false;
@@ -461,6 +484,7 @@ bool PhysicsKit_SetActive(uint32_t bodyId, bool active) {
     return true;
 }
 
+// Sets position and Euler rotation (in degrees) on a tracked body.
 bool PhysicsKit_SetTransform(uint32_t bodyId, PhysVec3 pos, PhysVec3 rotDeg) {
     KitBodyRecord *rec = FindRecord(bodyId);
     if (!rec) return false;
@@ -476,6 +500,7 @@ bool PhysicsKit_SetTransform(uint32_t bodyId, PhysVec3 pos, PhysVec3 rotDeg) {
     return true;
 }
 
+// Retrieves the current position and Euler rotation (in degrees) of a tracked body.
 bool PhysicsKit_GetTransform(uint32_t bodyId, PhysVec3 &outPos, PhysVec3 &outRotDeg) {
     const KitBodyRecord *rec = FindRecordConst(bodyId);
     if (!rec) return false;
@@ -491,6 +516,7 @@ bool PhysicsKit_GetTransform(uint32_t bodyId, PhysVec3 &outPos, PhysVec3 &outRot
     return true;
 }
 
+// Copies the stored PhysBodyDesc for bodyId into outDesc.
 bool PhysicsKit_GetBodyDesc(uint32_t bodyId, PhysBodyDesc &outDesc) {
     const KitBodyRecord *rec = FindRecordConst(bodyId);
     if (!rec) return false;
@@ -498,6 +524,7 @@ bool PhysicsKit_GetBodyDesc(uint32_t bodyId, PhysBodyDesc &outDesc) {
     return true;
 }
 
+// Sets the linear velocity of a non-static tracked body.
 bool PhysicsKit_SetLinearVelocity(uint32_t bodyId, PhysVec3 vel) {
     KitBodyRecord *rec = FindRecord(bodyId);
     if (!rec) return false;
@@ -509,6 +536,7 @@ bool PhysicsKit_SetLinearVelocity(uint32_t bodyId, PhysVec3 vel) {
     return true;
 }
 
+// Retrieves the linear velocity of a tracked body.
 bool PhysicsKit_GetLinearVelocity(uint32_t bodyId, PhysVec3 &outVel) {
     const KitBodyRecord *rec = FindRecordConst(bodyId);
     if (!rec) return false;
@@ -521,6 +549,7 @@ bool PhysicsKit_GetLinearVelocity(uint32_t bodyId, PhysVec3 &outVel) {
     return true;
 }
 
+// Applies an instantaneous linear impulse to a dynamic body.
 bool PhysicsKit_ApplyImpulse(uint32_t bodyId, PhysVec3 impulse) {
     KitBodyRecord *rec = FindRecord(bodyId);
     if (!rec || rec->state.desc.motion != PhysMotionType::Dynamic) return false;
@@ -530,6 +559,7 @@ bool PhysicsKit_ApplyImpulse(uint32_t bodyId, PhysVec3 impulse) {
     return true;
 }
 
+// Applies a continuous force to a dynamic body.
 bool PhysicsKit_ApplyForce(uint32_t bodyId, PhysVec3 force) {
     KitBodyRecord *rec = FindRecord(bodyId);
     if (!rec || rec->state.desc.motion != PhysMotionType::Dynamic) return false;
@@ -539,6 +569,7 @@ bool PhysicsKit_ApplyForce(uint32_t bodyId, PhysVec3 force) {
     return true;
 }
 
+// Casts a ray from origin along dir up to maxDist and resolves hit body and owner IDs.
 PhysRaycastHit PhysicsKit_Raycast(PhysVec3 origin, PhysVec3 dir, float maxDist) {
     PhysRaycastHit result{};
     if (!g_initialized || !g_world || maxDist <= 0.0f) return result;
@@ -568,6 +599,7 @@ PhysRaycastHit PhysicsKit_Raycast(PhysVec3 origin, PhysVec3 dir, float maxDist) 
     return result;
 }
 
+// Checks if point lies inside any active axis-aligned sensor box and outputs its ownerId.
 bool PhysicsKit_PointInSensor(PhysVec3 point, uint32_t &outOwnerId) {
     if (!g_initialized || !g_world) return false;
 
@@ -586,6 +618,7 @@ bool PhysicsKit_PointInSensor(PhysVec3 point, uint32_t &outOwnerId) {
     return false;
 }
 
+// Steps the physics world with clamped dt and sub-stepping, then syncs dynamic bodies.
 void PhysicsKit_Step(float dt) {
     if (!g_initialized || !g_world) PhysicsKit_Init(g_gravityY);
     if (!g_world || dt <= 0.0f) return;
@@ -596,14 +629,17 @@ void PhysicsKit_Step(float dt) {
     SyncDynamicBodiesFromWorld();
 }
 
+// Rebuilds/optimizes the physics broad-phase structure.
 void PhysicsKit_OptimizeBroadPhase() {
     if (g_world) g_world->OptimizeBroadPhase();
 }
 
+// Returns the number of currently tracked physics bodies.
 size_t PhysicsKit_Count() {
     return g_bodies.size();
 }
 
+// Returns a read-only pointer to the PhysBodyState at index, or nullptr if out of range.
 const PhysBodyState *PhysicsKit_Get(size_t index) {
     if (index >= g_bodies.size()) return nullptr;
     return &g_bodies[index].state;

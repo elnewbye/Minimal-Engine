@@ -1,7 +1,8 @@
 :root {
   --bg: #0B0C0E;
-  --panel: #0B0C0E;
-  --surface: #141518;
+  --panel: #0F1114;
+  --panel-head: #0B0C0E;
+  --surface: #16181C;
   --surface-hover: #1D1F23;
   --border: #232529;
   --border-dashed: #3A3D43;
@@ -14,6 +15,9 @@
   --pulse: #3DDC97;
   --danger: #E5573F;
   --canvas-btn: #FFD700;
+  --axis-x: #e5573f;
+  --axis-y: #6dc04f;
+  --axis-z: #4a90e2;
 }
 
 * { box-sizing: border-box; }
@@ -23,6 +27,7 @@ body {
   background: var(--bg);
   color: var(--text);
   font-family: 'Inter', sans-serif;
+  font-size: 12px;
   height: 100vh;
   overflow: hidden;
   user-select: none;
@@ -32,3 +37,8 @@ body {
 .mono { font-family: 'IBM Plex Mono', monospace; }
 
 button { font-family: inherit; cursor: pointer; border: none; }
+input, select { font-family: inherit; }
+::-webkit-scrollbar { width: 9px; height: 9px; }
+::-webkit-scrollbar-thumb { background: #2a2d33; border-radius: 6px; }
+::-webkit-scrollbar-thumb:hover { background: #3a3e46; }
+::-webkit-scrollbar-track { background: transparent; }

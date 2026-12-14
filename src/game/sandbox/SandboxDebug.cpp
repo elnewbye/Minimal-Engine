@@ -2,7 +2,6 @@
 #include "SandboxCommon.h"
 #include "SandboxPlayer.h"
 #include "SandboxProps.h"
-#include "SandboxGravityGun.h"
 #include "../tools/DrawKit.h"
 #include "../tools/MeshKit.h"
 #include "../tools/PhysicsKit.h"
@@ -69,6 +68,8 @@ static void DrawBodyDebugShape(uint32_t bodyId, Color color, bool isHeld) {
 }
 
 void SbDebug_Draw(Vector3 camPos, Vector3 forward) {
+    (void)camPos;
+    (void)forward;
     if (!s_drawCollisionDebug) return;
 
     MeshKit_DrawDebug();
@@ -77,11 +78,7 @@ void SbDebug_Draw(Vector3 camPos, Vector3 forward) {
         DrawBodyDebugShape(SbPlayer_BodyId(), GREEN, false);
     }
 
-    uint32_t held = SbGun_Held();
     for (const auto &prop : SbProps_All()) {
-        bool isHeld = (prop.bodyId == held);
-        DrawBodyDebugShape(prop.bodyId, isHeld ? YELLOW : ORANGE, isHeld);
+        DrawBodyDebugShape(prop.bodyId, ORANGE, false);
     }
-
-    SbGun_DrawDebug(camPos, forward);
 }

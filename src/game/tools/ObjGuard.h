@@ -1,10 +1,10 @@
 #pragma once
-// ObjGuard: prepara los .obj ANTES de que raylib/tinyobj los parsee.
-//  1) Descarta caras invalidas (indices fuera de rango, indice 0, menos de 3 vertices).
-//  2) Triangula las caras de mas de 3 vertices (n-gons) con "ear clipping", respetando caras concavas.
-//     Los n-gons grandes (p. ej. 20 vertices exportados desde Blender sin triangular) desbordan
-//     un buffer interno de tinyobj y provocan SIGSEGV.
-// Se instala con ObjGuard::Install().
+// ObjGuard: prepares .obj files BEFORE raylib/tinyobj parses them.
+//  1) Drops invalid faces (out-of-range indices, index 0, fewer than 3 vertices).
+//  2) Triangulates faces with more than 3 vertices (n-gons) using ear clipping, preserving concave faces.
+//     Large n-gons (e.g., 20 vertices exported from Blender without triangulation) overflow
+//     an internal tinyobj buffer and cause a SIGSEGV.
+// Installed with ObjGuard::Install().
 #include <raylib.h>
 #include <cstdio>
 #include <cstdlib>
@@ -22,16 +22,16 @@ struct Report {
     size_t ngons = 0, trisFromNgons = 0;
 };
 
+// Returns true if c is a horizontal whitespace character (space or tab).
 inline bool IsWs(char c) { return c == ' ' || c == '\t'; }
 
-// Triangula un poligono (posiciones xyz, n puntos). Devuelve indices locales (3 por triangulo)
-// conservando el orden/sentido original de los vertices. P tiene n*3 floats.
+// Triangulates an n-vertex polygon (xyz positions in P) into local triangle indices preserving winding.
 inline void TriangulatePolygon(const std::vector<float> &P, int n, std::vector<int> &tris) {
     tris.clear();
     if (n < 3) return;
     if (n == 3) { tris = { 0, 1, 2 }; return; }
 
-    // Normal de Newell -> eje dominante a descartar para proyectar a 2D
+    // Newell normal -> dominant axis to drop when projecting to 2D
     double nx = 0, ny = 0, nz = 0;
     for (int i = 0; i < n; i++) {
         int j = (i + 1) % n;
@@ -44,8 +44,11 @@ inline void TriangulatePolygon(const std::vector<float> &P, int n, std::vector<i
     int drop = 2;
     if (ax >= ay && ax >= az) drop = 0; else if (ay >= az) drop = 1;
 
+    // Extracts the first 2D projection coordinate for vertex i after dropping the dominant axis.
     auto U = [&](int i) -> double { return drop == 0 ? P[(size_t)i * 3 + 1] : drop == 1 ? P[(size_t)i * 3 + 2] : P[(size_t)i * 3 + 0]; };
+    // Extracts the second 2D projection coordinate for vertex i after dropping the dominant axis.
     auto V = [&](int i) -> double { return drop == 0 ? P[(size_t)i * 3 + 2] : drop == 1 ? P[(size_t)i * 3 + 0] : P[(size_t)i * 3 + 1]; };
+    // Computes the 2D signed cross product (b - a) x (c - a).
     auto cross2 = [&](int a, int b, int c) -> double {
         return (U(b) - U(a)) * (V(c) - V(a)) - (V(b) - V(a)) * (U(c) - U(a));
     };
@@ -63,13 +66,13 @@ inline void TriangulatePolygon(const std::vector<float> &P, int n, std::vector<i
         size_t m = idx.size();
         for (size_t i = 0; i < m && !clipped; i++) {
             int a = idx[(i + m - 1) % m], b = idx[i], c = idx[(i + 1) % m];
-            if (cross2(a, b, c) * s <= eps) continue;            // reflexo o degenerado
+            if (cross2(a, b, c) * s <= eps) continue;            // Reflex or degenerate corner
             bool ear = true;
             for (size_t k = 0; k < m; k++) {
                 int p = idx[k];
                 if (p == a || p == b || p == c) continue;
                 if ((U(p) == U(a) && V(p) == V(a)) || (U(p) == U(b) && V(p) == V(b)) ||
-                    (U(p) == U(c) && V(p) == V(c))) continue;    // vertice duplicado en la misma posicion
+                    (U(p) == U(c) && V(p) == V(c))) continue;    // Duplicate vertex at the same position
                 if (cross2(a, b, p) * s >= -eps && cross2(b, c, p) * s >= -eps && cross2(c, a, p) * s >= -eps) {
                     ear = false; break;
                 }
@@ -79,7 +82,7 @@ inline void TriangulatePolygon(const std::vector<float> &P, int n, std::vector<i
             idx.erase(idx.begin() + (long)i);
             clipped = true;
         }
-        if (!clipped) {                                           // poligono degenerado: abanico
+        if (!clipped) {                                           // Degenerate polygon: fan fallback
             tris.push_back(idx[0]); tris.push_back(idx[1]); tris.push_back(idx[2]);
             idx.erase(idx.begin() + 1);
         }
@@ -89,11 +92,11 @@ inline void TriangulatePolygon(const std::vector<float> &P, int n, std::vector<i
 
 struct Corner { long v = 0, vt = 0, vn = 0; bool hasVt = false, hasVn = false; };
 
-// Devuelve en 'out' el OBJ saneado. Funcion pura (sin raylib), facil de probar.
+// Writes a sanitized OBJ text buffer into 'out' and records statistics in 'rep'.
 inline void SanitizeObj(const char *text, size_t len, std::string &out, Report &rep) {
-    std::vector<float> positions; // xyz de cada 'v'
+    std::vector<float> positions; // xyz coordinates of each 'v' vertex
 
-    // Pasada 1: contar v / vt / vn y guardar posiciones
+    // Pass 1: count v / vt / vn and store vertex positions
     for (size_t s = 0; s < len;) {
         size_t e = s;
         while (e < len && text[e] != '\n') e++;
@@ -118,9 +121,9 @@ inline void SanitizeObj(const char *text, size_t len, std::string &out, Report &
         s = e + 1;
     }
 
-    size_t vSo = 0, vtSo = 0, vnSo = 0; // contadores "hasta ahora" (para indices negativos)
+    size_t vSo = 0, vtSo = 0, vnSo = 0; // Running counts so far (for negative indices)
 
-    // Indice positivo: puede apuntar a cualquier posicion definida; negativo: relativo a lo ya definido.
+    // Positive index: may reference any defined element; negative: relative to elements seen so far.
     auto resolve = [](long idx, size_t total, size_t soFar, long &absOut) -> bool {
         if (idx > 0) { if ((size_t)idx > total) return false; absOut = idx; return true; }
         if (idx < 0) { if ((size_t)(-idx) > soFar) return false; absOut = (long)soFar + idx + 1; return true; }
@@ -130,7 +133,7 @@ inline void SanitizeObj(const char *text, size_t len, std::string &out, Report &
     out.clear();
     out.reserve(len + len / 4);
 
-    // Pasada 2
+    // Pass 2
     for (size_t s = 0; s < len;) {
         size_t e = s;
         while (e < len && text[e] != '\n') e++;
@@ -194,6 +197,7 @@ inline void SanitizeObj(const char *text, size_t len, std::string &out, Report &
                 TriangulatePolygon(P, n, tris);
 
                 char buf[96];
+                // Appends a formatted OBJ face corner token with available v/vt/vn indices.
                 auto fmt = [&](const Corner &c) {
                     if (c.hasVt && c.hasVn) std::snprintf(buf, sizeof(buf), " %ld/%ld/%ld", c.v, c.vt, c.vn);
                     else if (c.hasVt)       std::snprintf(buf, sizeof(buf), " %ld/%ld", c.v, c.vt);
@@ -223,13 +227,14 @@ inline void SanitizeObj(const char *text, size_t len, std::string &out, Report &
     }
 }
 
+// Returns true if fileName ends with a case-insensitive ".obj" extension.
 inline bool EndsWithObj(const char *f) {
     size_t n = std::strlen(f);
     return n >= 4 && f[n - 4] == '.' && std::tolower((unsigned char)f[n - 3]) == 'o' &&
            std::tolower((unsigned char)f[n - 2]) == 'b' && std::tolower((unsigned char)f[n - 1]) == 'j';
 }
 
-// Reemplazo de LoadFileText: igual que el de raylib, pero prepara los .obj.
+// Loads a text file into Raylib memory and sanitizes .obj files before parsing.
 inline char *LoadFileTextGuarded(const char *fileName) {
     if (!fileName) return nullptr;
     FILE *f = std::fopen(fileName, "rb");
@@ -251,15 +256,15 @@ inline char *LoadFileTextGuarded(const char *fileName) {
         std::string clean;
         Report rep;
         SanitizeObj(data.data(), data.size(), clean, rep);
-        TraceLog(LOG_INFO, "[ObjGuard] %s: v=%d vt=%d vn=%d caras=%d (n-gons triangulados=%d -> %d tris) descartadas=%d",
+        TraceLog(LOG_INFO, "[ObjGuard] %s: v=%d vt=%d vn=%d faces=%d (ngons triangulated=%d -> %d tris) dropped=%d",
                  fileName, (int)rep.verts, (int)rep.uvs, (int)rep.norms, (int)rep.faces,
                  (int)rep.ngons, (int)rep.trisFromNgons, (int)rep.droppedFaces);
         if (rep.droppedFaces > 0) {
-            TraceLog(LOG_WARNING, "[ObjGuard] %s tenia %d caras invalidas (indices fuera de rango); se descartaron",
+            TraceLog(LOG_WARNING, "[ObjGuard] %s had %d invalid faces (out-of-range indices); dropped",
                      fileName, (int)rep.droppedFaces);
         }
         if (rep.faces - rep.droppedFaces == 0) {
-            TraceLog(LOG_WARNING, "[ObjGuard] %s no tiene caras validas; se rechaza el archivo", fileName);
+            TraceLog(LOG_WARNING, "[ObjGuard] %s has no valid faces; rejecting file", fileName);
             return nullptr;
         }
         data.swap(clean);
@@ -271,6 +276,7 @@ inline char *LoadFileTextGuarded(const char *fileName) {
     return text;
 }
 
+// Registers LoadFileTextGuarded as Raylib's text file loading callback.
 inline void Install() { SetLoadFileTextCallback(LoadFileTextGuarded); }
 
 } // namespace ObjGuard

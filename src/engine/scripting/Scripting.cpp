@@ -13,7 +13,7 @@
 #include <cstring>
 
 //----------------------------------------------------------------------------------
-// Estado
+// State
 //----------------------------------------------------------------------------------
 
 struct Tunable { float *ptr; float def; };
@@ -26,9 +26,10 @@ static float      watchTimer = 0.0f;
 static int        hookDepth = 0;
 
 //----------------------------------------------------------------------------------
-// world.* (genérico para sandbox / testbed)
+// world.* (generic for sandbox / testbed)
 //----------------------------------------------------------------------------------
 
+// Pushes the elapsed Raylib time in seconds onto the Lua stack.
 static int l_world_time(lua_State *S) {
     lua_pushnumber(S, GetTime());
     return 1;
@@ -43,6 +44,7 @@ static const luaL_Reg worldFuncs[] = {
 // input.*
 //----------------------------------------------------------------------------------
 
+// Resolves a key name string into a Raylib keyboard key code or raises a Lua error.
 static int KeyFromName(lua_State *S, const char *name) {
     std::string s = name;
     for (auto &c : s) c = (char)std::toupper((unsigned char)c);
@@ -60,10 +62,11 @@ static int KeyFromName(lua_State *S, const char *name) {
         {"LEFT_ALT", KEY_LEFT_ALT}, {"RIGHT_ALT", KEY_RIGHT_ALT}
     };
     auto it = keys.find(s);
-    if (it == keys.end()) luaL_error(S, "tecla desconocida: '%s'", name);
+    if (it == keys.end()) luaL_error(S, "unknown key: '%s'", name);
     return it->second;
 }
 
+// Resolves a gamepad axis name string into a Raylib axis code or raises a Lua error.
 static int PadAxisFromName(lua_State *S, const char *name) {
     if (strcmp(name, "LEFT_X") == 0)        return GAMEPAD_AXIS_LEFT_X;
     if (strcmp(name, "LEFT_Y") == 0)        return GAMEPAD_AXIS_LEFT_Y;
@@ -71,9 +74,10 @@ static int PadAxisFromName(lua_State *S, const char *name) {
     if (strcmp(name, "RIGHT_Y") == 0)       return GAMEPAD_AXIS_RIGHT_Y;
     if (strcmp(name, "LEFT_TRIGGER") == 0)  return GAMEPAD_AXIS_LEFT_TRIGGER;
     if (strcmp(name, "RIGHT_TRIGGER") == 0) return GAMEPAD_AXIS_RIGHT_TRIGGER;
-    return luaL_error(S, "eje desconocido: '%s'", name);
+    return luaL_error(S, "unknown axis: '%s'", name);
 }
 
+// Resolves a gamepad button name string into a Raylib button code or raises a Lua error.
 static int PadBtnFromName(lua_State *S, const char *name) {
     if (strcmp(name, "LEFT_FACE_UP") == 0)     return GAMEPAD_BUTTON_LEFT_FACE_UP;
     if (strcmp(name, "LEFT_FACE_DOWN") == 0)   return GAMEPAD_BUTTON_LEFT_FACE_DOWN;
@@ -85,12 +89,15 @@ static int PadBtnFromName(lua_State *S, const char *name) {
     if (strcmp(name, "RIGHT_FACE_RIGHT") == 0) return GAMEPAD_BUTTON_RIGHT_FACE_RIGHT;
     if (strcmp(name, "LEFT_TRIGGER_1") == 0)   return GAMEPAD_BUTTON_LEFT_TRIGGER_1;
     if (strcmp(name, "RIGHT_TRIGGER_1") == 0)  return GAMEPAD_BUTTON_RIGHT_TRIGGER_1;
-    return luaL_error(S, "boton gamepad desconocido: '%s'", name);
+    return luaL_error(S, "unknown gamepad button: '%s'", name);
 }
 
+// Clears all defined input actions and bindings.
 static int l_input_clear(lua_State *) { Input_Clear(); return 0; }
+// Sets a named parameter on the input system from Lua.
 static int l_input_set_param(lua_State *S) { Input_SetParam(luaL_checkstring(S, 1), (float)luaL_checknumber(S, 2)); return 0; }
 
+// Defines a new input action in Lua and returns its action ID.
 static int l_input_define(lua_State *S) {
     const char *name = luaL_checkstring(S, 1);
     const char *kind = luaL_optstring(S, 2, "hold");
@@ -99,6 +106,7 @@ static int l_input_define(lua_State *S) {
     return 1;
 }
 
+// Binds positive and optional negative keyboard keys to a named input action.
 static int l_input_bind_key(lua_State *S) {
     int id  = Input_Find(luaL_checkstring(S, 1));
     int pos = KeyFromName(S, luaL_checkstring(S, 2));
@@ -107,6 +115,7 @@ static int l_input_bind_key(lua_State *S) {
     return 0;
 }
 
+// Binds positive and optional negative mouse buttons to a named input action.
 static int l_input_bind_mouse(lua_State *S) {
     int id  = Input_Find(luaL_checkstring(S, 1));
     int pos = (int)luaL_checkinteger(S, 2);
@@ -115,6 +124,7 @@ static int l_input_bind_mouse(lua_State *S) {
     return 0;
 }
 
+// Binds a gamepad axis with scale and trigger flag to a named input action.
 static int l_input_bind_pad_axis(lua_State *S) {
     int id    = Input_Find(luaL_checkstring(S, 1));
     int axis  = PadAxisFromName(S, luaL_checkstring(S, 2));
@@ -124,6 +134,7 @@ static int l_input_bind_pad_axis(lua_State *S) {
     return 0;
 }
 
+// Binds positive and optional negative gamepad buttons to a named input action.
 static int l_input_bind_pad_btn(lua_State *S) {
     int id  = Input_Find(luaL_checkstring(S, 1));
     int pos = PadBtnFromName(S, luaL_checkstring(S, 2));
@@ -132,26 +143,36 @@ static int l_input_bind_pad_btn(lua_State *S) {
     return 0;
 }
 
+// Pushes the current axis value for a named input action onto the Lua stack.
 static int l_input_axis(lua_State *S)        { lua_pushnumber(S, Input_Axis(luaL_checkstring(S, 1))); return 1; }
+// Pushes whether a named input action is currently held down onto the Lua stack.
 static int l_input_down(lua_State *S)        { lua_pushboolean(S, Input_Down(luaL_checkstring(S, 1))); return 1; }
+// Pushes whether a named input action was pressed this frame onto the Lua stack.
 static int l_input_pressed(lua_State *S)     { lua_pushboolean(S, Input_Pressed(luaL_checkstring(S, 1))); return 1; }
+// Pushes the frame's mouse delta x and y onto the Lua stack.
 static int l_input_mouse_delta(lua_State *S) { Vector2 d = Input_MouseDelta(); lua_pushnumber(S, d.x); lua_pushnumber(S, d.y); return 2; }
 
+// Saves input bindings to a config file and pushes the result boolean.
 static int l_input_save(lua_State *S) {
     const char *path = luaL_optstring(S, 1, "Configs/input.cfg");
     lua_pushboolean(S, Input_Save(path));
     return 1;
 }
 
+// Loads input bindings from a config file and pushes the result boolean.
 static int l_input_load(lua_State *S) {
     const char *path = luaL_optstring(S, 1, "Configs/input.cfg");
     lua_pushboolean(S, Input_Load(path));
     return 1;
 }
 
+// Pushes whether a named keyboard key is currently held down.
 static int l_input_key_down(lua_State *S)      { lua_pushboolean(S, IsKeyDown(KeyFromName(S, luaL_checkstring(S, 1)))); return 1; }
+// Pushes whether a named keyboard key was pressed this frame.
 static int l_input_key_pressed(lua_State *S)   { lua_pushboolean(S, IsKeyPressed(KeyFromName(S, luaL_checkstring(S, 1)))); return 1; }
+// Pushes whether a mouse button index is currently held down.
 static int l_input_mouse_down(lua_State *S)    { lua_pushboolean(S, IsMouseButtonDown((int)luaL_checkinteger(S, 1))); return 1; }
+// Pushes whether a mouse button index was pressed this frame.
 static int l_input_mouse_pressed(lua_State *S) { lua_pushboolean(S, IsMouseButtonPressed((int)luaL_checkinteger(S, 1))); return 1; }
 
 static const luaL_Reg inputFuncs[] = {
@@ -170,6 +191,7 @@ static const luaL_Reg inputFuncs[] = {
 // draw.*
 //----------------------------------------------------------------------------------
 
+// Draws text at (x, y) with font size and optional RGBA color components from Lua.
 static int l_draw_text(lua_State *S) {
     const char *text = luaL_checkstring(S, 1);
     int x = (int)luaL_checknumber(S, 2), y = (int)luaL_checknumber(S, 3), size = (int)luaL_checknumber(S, 4);
@@ -178,6 +200,8 @@ static int l_draw_text(lua_State *S) {
     DrawText(text, x, y, size, c);
     return 0;
 }
+
+// Pushes the current screen width and height onto the Lua stack.
 static int l_draw_screen_size(lua_State *S) {
     lua_pushinteger(S, GetScreenWidth()); lua_pushinteger(S, GetScreenHeight());
     return 2;
@@ -192,24 +216,33 @@ static const luaL_Reg drawFuncs[] = {
 // hud.*
 //----------------------------------------------------------------------------------
 
+// Finds a HUD layer ID by name and pushes it onto the Lua stack.
 static int l_hud_find(lua_State *S) {
     lua_pushinteger(S, Hud_FindLayer(luaL_checkstring(S, 1)));
     return 1;
 }
+
+// Sets a named float value in the HUD system from Lua.
 static int l_hud_set_float(lua_State *S) {
     Hud_SetFloat(luaL_checkstring(S, 1), (float)luaL_checknumber(S, 2));
     return 0;
 }
+
+// Sets the (x, y) offset of a HUD layer by index from Lua.
 static int l_hud_set_offset(lua_State *S) {
     Hud_SetLayerOffset((int)luaL_checkinteger(S, 1),
                        (float)luaL_checknumber(S, 2),
                        (float)luaL_checknumber(S, 3));
     return 0;
 }
+
+// Sets the visibility flag of a HUD layer by index from Lua.
 static int l_hud_set_visible(lua_State *S) {
     Hud_SetLayerVisible((int)luaL_checkinteger(S, 1), lua_toboolean(S, 2));
     return 0;
 }
+
+// Draws the HUD layers from Lua.
 static int l_hud_draw(lua_State *) {
     Hud_Draw();
     return 0;
@@ -223,34 +256,38 @@ static const luaL_Reg hudFuncs[] = {
 };
 
 //----------------------------------------------------------------------------------
-// tune.NOMBRE
+// tune.NAME
 //----------------------------------------------------------------------------------
 
+// Reads a registered tunable float by name for the tune table metatable.
 static int l_tune_index(lua_State *S) {
     const char *k = luaL_checkstring(S, 2);
     auto it = tunables.find(k);
-    if (it == tunables.end()) return luaL_error(S, "tune.%s no existe (usa tune_list() para ver las disponibles)", k);
+    if (it == tunables.end()) return luaL_error(S, "tune.%s does not exist (use tune_list() to see available ones)", k);
     lua_pushnumber(S, *it->second.ptr);
     return 1;
 }
 
+// Writes a new float value into a registered tunable variable from Lua.
 static int l_tune_newindex(lua_State *S) {
     const char *k = luaL_checkstring(S, 2);
     auto it = tunables.find(k);
-    if (it == tunables.end()) return luaL_error(S, "tune.%s no existe (usa tune_list() para ver las disponibles)", k);
+    if (it == tunables.end()) return luaL_error(S, "tune.%s does not exist (use tune_list() to see available ones)", k);
     *it->second.ptr = (float)luaL_checknumber(S, 3);
     return 0;
 }
 
+// Logs all registered tunable variables and their default values to the Raylib log.
 static int l_tune_list(lua_State *) {
-    for (const auto &t : tunables) TraceLog(LOG_INFO, "[lua] tune.%s = %g (original %g)", t.first.c_str(), *t.second.ptr, t.second.def);
+    for (const auto &t : tunables) TraceLog(LOG_INFO, "[lua] tune.%s = %g (default %g)", t.first.c_str(), *t.second.ptr, t.second.def);
     return 0;
 }
 
 //----------------------------------------------------------------------------------
-// print -> consola de raylib
+// print -> Raylib console
 //----------------------------------------------------------------------------------
 
+// Formats Lua print arguments and logs them through Raylib TraceLog.
 static int l_print(lua_State *S) {
     std::string out;
     int n = lua_gettop(S);
@@ -265,15 +302,17 @@ static int l_print(lua_State *S) {
 }
 
 //----------------------------------------------------------------------------------
-// Estado de Lua: crear, registrar API, cargar
+// Lua state: create, register API, load
 //----------------------------------------------------------------------------------
 
+// Registers a C function table as a global table in the current Lua state.
 static void RegisterTable(const char *name, const luaL_Reg *funcs) {
     lua_newtable(L);
     luaL_setfuncs(L, funcs, 0);
     lua_setglobal(L, name);
 }
 
+// Recreates the Lua VM, opens standard/engine libraries, registers tunables, and resets tunable values.
 static void NewState() {
     if (L) lua_close(L);
     L = luaL_newstate();
@@ -304,6 +343,7 @@ static void NewState() {
     for (auto &t : tunables) *t.second.ptr = t.second.def;
 }
 
+// Invokes a global Lua hook function with numeric arguments if present and not re-entering.
 static void CallHook(const char *name, std::initializer_list<double> args) {
     if (!L || hookDepth > 0) return;
     lua_getglobal(L, name);
@@ -312,13 +352,14 @@ static void CallHook(const char *name, std::initializer_list<double> args) {
 
     hookDepth++;
     if (lua_pcall(L, (int)args.size(), 0, 0) != LUA_OK) {
-        TraceLog(LOG_ERROR, "[lua] error en %s: %s", name, lua_tostring(L, -1));
+        TraceLog(LOG_ERROR, "[lua] error in %s: %s", name, lua_tostring(L, -1));
         lua_pop(L, 1);
         lua_pushnil(L); lua_setglobal(L, name);
     }
     hookDepth--;
 }
 
+// Computes a change-detection signature across all .lua files in scriptDir.
 static long long ScriptSignature() {
     long long sig = 0;
     const char *dir = scriptDir.empty() ? "." : scriptDir.c_str();
@@ -328,10 +369,11 @@ static long long ScriptSignature() {
     return sig;
 }
 
+// Resets the Lua state, loads the main script file, and triggers on_load.
 static void Reload() {
     NewState();
     if (!FileExists(scriptPath.c_str())) {
-        TraceLog(LOG_WARNING, "[lua] no existe %s (el juego sigue sin script)", scriptPath.c_str());
+        TraceLog(LOG_WARNING, "[lua] %s does not exist (game continues without script)", scriptPath.c_str());
         return;
     }
     if (luaL_loadfile(L, scriptPath.c_str()) != LUA_OK || lua_pcall(L, 0, 0, 0) != LUA_OK) {
@@ -339,14 +381,15 @@ static void Reload() {
         lua_pop(L, 1);
         return;
     }
-    TraceLog(LOG_INFO, "[lua] cargado %s", scriptPath.c_str());
+    TraceLog(LOG_INFO, "[lua] loaded %s", scriptPath.c_str());
     CallHook("on_load", {});
 }
 
 //----------------------------------------------------------------------------------
-// API pública
+// Public API
 //----------------------------------------------------------------------------------
 
+// Initializes the scripting system with mainScript and records the initial file signature.
 void Script_Init(const char *mainScript) {
     scriptPath = mainScript ? mainScript : "";
     scriptDir = GetDirectoryPath(scriptPath.c_str());
@@ -355,14 +398,17 @@ void Script_Init(const char *mainScript) {
     lastSignature = ScriptSignature();
 }
 
+// Closes the Lua state and shuts down the scripting system.
 void Script_Shutdown() {
     if (L) { lua_close(L); L = nullptr; }
 }
 
+// Registers a float pointer as a hot-reloadable tunable exposed under Lua's tune table.
 void Script_Tunable(const char *name, float *ptr) {
     tunables[name] = { ptr, *ptr };
 }
 
+// Polls for script file changes every 0.5s (or immediately if forced) and reloads if changed.
 void Script_Poll(float delta, bool forceReload) {
     watchTimer += delta;
     if (!forceReload && watchTimer < 0.5f) return;
@@ -371,13 +417,18 @@ void Script_Poll(float delta, bool forceReload) {
     long long sig = ScriptSignature();
     if (forceReload || sig != lastSignature) {
         lastSignature = sig;
-        TraceLog(LOG_INFO, "[lua] recargando scripts...");
+        TraceLog(LOG_INFO, "[lua] reloading scripts...");
         Reload();
     }
 }
 
+// Calls the Lua on_update(dt) hook.
 void Script_OnUpdate(float dt)                              { CallHook("on_update", { dt }); }
+// Calls the Lua on_fire() hook.
 void Script_OnFire()                                        { CallHook("on_fire", {}); }
+// Calls the Lua on_asteroid_destroyed(radius, x, y, z) hook.
 void Script_OnAsteroidDestroyed(float radius, Vector3 pos)  { CallHook("on_asteroid_destroyed", { radius, pos.x, pos.y, pos.z }); }
+// Calls the Lua on_hit(amount) hook.
 void Script_OnHit(float amount)                             { CallHook("on_hit", { amount }); }
+// Calls the Lua on_draw_hud() hook.
 void Script_OnDrawHud()                                     { CallHook("on_draw_hud", {}); }

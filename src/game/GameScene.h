@@ -28,7 +28,7 @@ struct Scene {
     const Camera &(*getCamera)()       = nullptr;  // camara con la que se renderiza
 };
 
-// Devuelve la escena a ejecutar. Se define en GameSceneSelect.cpp (aqui se cambia de escena).
+// Selects and returns the active scene defined in GameSceneSelect.cpp.
 const Scene *Scene_Select();
 
 #endif

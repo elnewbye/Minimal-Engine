@@ -1,59 +1,91 @@
-// Módulo de Jerarquía de Escena / Entidades del Nivel
+// Hierarchy: arbol de objetos del nivel (el mismo que ve la vista Scene y edita el Inspector).
 
 const Hierarchy = (() => {
-  let entities = [
-    { id: 'player_spawn', type: 'spawn', pos: '0, 10, -50' },
-    { id: 'sun_main', type: 'light', pos: '500, 800, 200' },
-    { id: 'ambush_zone_01', type: 'trigger', pos: '0, 0, 200' }
-  ];
+  let filter = '';
 
   function render() {
-    renderIfChanged('entities', entities, () => {
-      const list = document.getElementById('entity-list');
-      list.innerHTML = entities.map((e, i) => `
-        <div class="entity-row">
-          <span class="etype">${escapeHtml(e.type)}</span>
-          <span class="ename" title="${escapeHtml(e.id)}">${escapeHtml(e.id)}</span>
-          <span class="epos">${escapeHtml(e.pos)}</span>
-          <button onclick="Hierarchy.remove(${i})" title="Delete">✕</button>
-        </div>
-      `).join('');
+    const list = document.getElementById('entity-list');
+    const objs = Level.objects;
+    const q = filter.trim().toLowerCase();
+
+    const rows = [];
+    objs.forEach((o, i) => {
+      if (q && !o.name.toLowerCase().includes(q) && !o.type.includes(q)) return;
+      const t = Level.info(o.type);
+      rows.push(`
+        <div class="h-row ${i === Level.selected ? 'selected' : ''}" data-i="${i}">
+          <span class="h-icon h-${escapeHtml(o.type)}">${t.icon}</span>
+          <span class="h-name" title="${escapeHtml(o.name)}">${escapeHtml(o.name)}</span>
+          <button class="h-del" data-del="${i}" title="Delete (Del)">✕</button>
+        </div>`);
     });
+
+    const file = Level.path.split('/').pop();
+    const mark = Level.dirty ? '<span class="dirty-dot" title="Cambios sin guardar">●</span>' : '';
+    const src = Level.source === 'demo' ? '<span class="h-tag">demo</span>' : '';
+
+    list.innerHTML = `
+      <div class="h-root">
+        <span class="chev">▾</span>
+        <span class="h-root-name">${escapeHtml(file)}</span>${mark}${src}
+        <span class="h-count">${objs.length}</span>
+      </div>
+      <div class="h-children">${rows.join('') || '<div class="explorer-empty">Sin objetos.<br>Usa “+” para crear uno.</div>'}</div>`;
+
+    const sel = list.querySelector('.h-row.selected');
+    if (sel) sel.scrollIntoView({ block: 'nearest' });
   }
 
-  function add() {
-    const nameInput = document.getElementById('input-entity-name');
-    const typeSelect = document.getElementById('input-entity-type');
-    const posInput = document.getElementById('input-entity-pos');
-
-    const id = nameInput.value.trim();
-    if (!id) {
-      showToast('Hierarchy', 'Escribe un ID para la entidad.');
-      return;
-    }
-    const entity = {
-      id,
-      type: typeSelect.value,
-      pos: posInput.value.trim() || '0, 0, 0'
-    };
-    entities.push(entity);
-    nameInput.value = '';
-    render();
-    EngineBridge.sendToEngine({ cmd: 'spawn_entity', entity });
-  }
-
-  function remove(index) {
-    const removed = entities.splice(index, 1)[0];
-    render();
-    if (removed) {
-      EngineBridge.sendToEngine({ cmd: 'remove_entity', id: removed.id });
-    }
+  function addMenuItems() {
+    const menu = document.getElementById('hier-add-menu');
+    menu.innerHTML = Object.keys(Level.TYPES).map(k =>
+      `<button data-add="${k}"><span class="h-icon h-${k}">${Level.TYPES[k].icon}</span>${Level.TYPES[k].label}</button>`
+    ).join('');
   }
 
   function bindEvents() {
-    document.getElementById('btn-add-entity').addEventListener('click', add);
+    const list = document.getElementById('entity-list');
+    const menu = document.getElementById('hier-add-menu');
+
+    list.addEventListener('click', (e) => {
+      const del = e.target.closest('[data-del]');
+      if (del) { Level.remove(parseInt(del.dataset.del, 10)); return; }
+      const row = e.target.closest('.h-row');
+      if (row) Level.select(parseInt(row.dataset.i, 10));
+    });
+    list.addEventListener('dblclick', (e) => {
+      const row = e.target.closest('.h-row');
+      if (row) { Level.select(parseInt(row.dataset.i, 10)); SceneView.focusSelected(); }
+    });
+
+    document.getElementById('hier-search').addEventListener('input', (e) => {
+      filter = e.target.value;
+      render();
+    });
+
+    addMenuItems();
+    document.getElementById('btn-add-entity').addEventListener('click', (e) => {
+      e.stopPropagation();
+      menu.classList.toggle('open');
+    });
+    menu.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-add]');
+      if (!b) return;
+      Level.add(b.dataset.add, SceneView.getTarget());
+      menu.classList.remove('open');
+    });
+    document.addEventListener('click', () => menu.classList.remove('open'));
+
+    Level.on((kind, extra) => {
+      if (kind === 'update') {
+        // arrastrar en la escena no cambia la lista; solo nombre/tipo
+        if (extra.patch && ('name' in extra.patch || 'type' in extra.patch)) render();
+        return;
+      }
+      render();
+    });
     render();
   }
 
-  return { bindEvents, remove };
+  return { bindEvents, render };
 })();

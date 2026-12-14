@@ -44,14 +44,17 @@ float g_sfxVol    = 1.0f;
 float g_musicVol  = 0.7f;
 float g_muffle    = 0.0f;
 
+// Clamps a float value to the [0.0, 1.0] range.
 float Clamp01(float v) {
     return (v < 0.0f) ? 0.0f : ((v > 1.0f) ? 1.0f : v);
 }
 
+// Returns a random float uniformly distributed between a and b.
 float RandomRange(float a, float b) {
     return a + (b - a) * ((float)std::rand() / (float)RAND_MAX);
 }
 
+// Updates and enables or disables the global low-pass muffle filter based on g_muffle.
 void ApplyMuffleFilter() {
     if (!g_initialized) return;
     float m = Clamp01(g_muffle);
@@ -62,6 +65,7 @@ void ApplyMuffleFilter() {
 
 } // namespace
 
+// Initializes the SoLoud audio engine and loads sound entries from an optional manifest file.
 bool Audio_Init(const char *manifestPath) {
     if (g_initialized) return true;
 
@@ -113,11 +117,13 @@ bool Audio_Init(const char *manifestPath) {
     return true;
 }
 
+// Updates 3D audio spatialization in SoLoud each frame.
 void Audio_Update() {
     if (!g_initialized) return;
     g_soloud.update3dAudio();
 }
 
+// Stops playback, clears loaded audio assets, and shuts down SoLoud.
 void Audio_Shutdown() {
     if (!g_initialized) return;
 
@@ -138,6 +144,7 @@ void Audio_Shutdown() {
     g_initialized = false;
 }
 
+// Sets the position, forward vector, and up vector of the 3D audio listener.
 void Audio_SetListener(float px, float py, float pz,
                        float fx, float fy, float fz,
                        float ux, float uy, float uz) {
@@ -145,6 +152,7 @@ void Audio_SetListener(float px, float py, float pz,
     g_soloud.set3dListenerParameters(px, py, pz, fx, fy, fz, ux, uy, uz);
 }
 
+// Plays a 2D sound effect with volume, pitch, stereo pan, and pitch jitter.
 void Audio_Play(const char *name, float volMul, float pitch,
                 float pan, float pitchJitter) {
     if (!g_initialized || !name) return;
@@ -164,6 +172,7 @@ void Audio_Play(const char *name, float volMul, float pitch,
     }
 }
 
+// Plays a 3D positioned sound effect with distance attenuation and pitch jitter.
 void Audio_PlayAt3D(const char *name, float x, float y, float z,
                     float volMul, float pitch, float pitchJitter) {
     if (!g_initialized || !name) return;
@@ -185,6 +194,7 @@ void Audio_PlayAt3D(const char *name, float x, float y, float z,
     }
 }
 
+// Starts or updates a looping sound effect in 2D or 3D space, stopping it if volume is near zero.
 void Audio_SetLoop(const char *name, float volMul, float pitch,
                    bool is3D, float x, float y, float z) {
     if (!g_initialized || !name) return;
@@ -225,6 +235,7 @@ void Audio_SetLoop(const char *name, float volMul, float pitch,
     }
 }
 
+// Stops a specific looping sound effect by name.
 void Audio_StopLoop(const char *name) {
     if (!g_initialized || !name) return;
     auto it = g_loopMap.find(name);
@@ -235,6 +246,7 @@ void Audio_StopLoop(const char *name) {
     it->second->handle = 0;
 }
 
+// Stops all currently active looping sound effects.
 void Audio_StopAllLoops() {
     if (!g_initialized) return;
     for (auto &kv : g_loopMap) {
@@ -246,6 +258,7 @@ void Audio_StopAllLoops() {
     }
 }
 
+// Streams and loops a named music track, replacing any currently playing music.
 void Audio_Music(const char *name) {
     if (!g_initialized || !name) return;
     auto it = g_musicMap.find(name);
@@ -264,6 +277,7 @@ void Audio_Music(const char *name) {
     }
 }
 
+// Stops the currently playing music stream.
 void Audio_StopMusic() {
     if (!g_initialized) return;
     if (g_musicHandle != 0 && g_soloud.isValidVoiceHandle(g_musicHandle)) {
@@ -272,6 +286,7 @@ void Audio_StopMusic() {
     g_musicHandle = 0;
 }
 
+// Pauses or resumes the currently playing music stream.
 void Audio_PauseMusic(bool pause) {
     if (!g_initialized || g_musicHandle == 0) return;
     if (g_soloud.isValidVoiceHandle(g_musicHandle)) {
@@ -279,15 +294,18 @@ void Audio_PauseMusic(bool pause) {
     }
 }
 
+// Sets and applies the global master volume.
 void Audio_SetMasterVolume(float vol) {
     g_masterVol = Clamp01(vol);
     if (g_initialized) g_soloud.setGlobalVolume(g_masterVol);
 }
 
+// Sets the volume multiplier for sound effects and loops.
 void Audio_SetSfxVolume(float vol) {
     g_sfxVol = Clamp01(vol);
 }
 
+// Sets the music volume and updates the active music stream if playing.
 void Audio_SetMusicVolume(float vol) {
     g_musicVol = Clamp01(vol);
     if (g_initialized && g_musicHandle != 0 && g_soloud.isValidVoiceHandle(g_musicHandle)) {
@@ -295,19 +313,25 @@ void Audio_SetMusicVolume(float vol) {
     }
 }
 
+// Returns the current master volume.
 float Audio_GetMasterVolume() { return g_masterVol; }
+// Returns the current SFX volume multiplier.
 float Audio_GetSfxVolume()    { return g_sfxVol; }
+// Returns the current music volume.
 float Audio_GetMusicVolume()  { return g_musicVol; }
 
+// Sets the low-pass muffle amount and updates the global filter.
 void Audio_SetMuffle(float amount) {
     g_muffle = Clamp01(amount);
     ApplyMuffleFilter();
 }
 
+// Returns the current low-pass muffle amount.
 float Audio_GetMuffle() {
     return g_muffle;
 }
 
+// Returns the approximate average output peak volume across left and right channels.
 float Audio_GetPeak() {
     if (!g_initialized) return 0.0f;
     float l = g_soloud.getApproximateVolume(0);
@@ -315,6 +339,7 @@ float Audio_GetPeak() {
     return Clamp01(0.5f * (l + r));
 }
 
+// Lua binding that calls Audio_Play with optional parameters.
 static int l_play(lua_State *S) {
     Audio_Play(luaL_checkstring(S, 1),
                (float)luaL_optnumber(S, 2, 1.0),
@@ -324,6 +349,7 @@ static int l_play(lua_State *S) {
     return 0;
 }
 
+// Lua binding that calls Audio_PlayAt3D with coordinates and optional parameters.
 static int l_play3d(lua_State *S) {
     Audio_PlayAt3D(luaL_checkstring(S, 1),
                    (float)luaL_checknumber(S, 2),
@@ -335,6 +361,7 @@ static int l_play3d(lua_State *S) {
     return 0;
 }
 
+// Lua binding that calls Audio_SetLoop to start or update a loop.
 static int l_loop(lua_State *S) {
     Audio_SetLoop(luaL_checkstring(S, 1),
                   (float)luaL_checknumber(S, 2),
@@ -346,14 +373,19 @@ static int l_loop(lua_State *S) {
     return 0;
 }
 
+// Lua binding that stops a named sound loop.
 static int l_stop_loop(lua_State *S) {
     Audio_StopLoop(luaL_checkstring(S, 1));
     return 0;
 }
 
+// Lua binding that starts a named music track.
 static int l_music(lua_State *S)      { Audio_Music(luaL_checkstring(S, 1)); return 0; }
+// Lua binding that stops the active music track.
 static int l_stop_music(lua_State *S) { Audio_StopMusic(); return 0; }
+// Lua binding that sets the audio low-pass muffle amount.
 static int l_muffle(lua_State *S)     { Audio_SetMuffle((float)luaL_checknumber(S, 1)); return 0; }
+// Lua binding that pushes the current audio output peak onto the Lua stack.
 static int l_peak(lua_State *S)       { lua_pushnumber(S, Audio_GetPeak()); return 1; }
 
 static const luaL_Reg audioFuncs[] = {
@@ -368,6 +400,7 @@ static const luaL_Reg audioFuncs[] = {
     { nullptr, nullptr }
 };
 
+// Registers the global 'audio' table and its functions in a Lua state.
 void Script_RegisterAudio(lua_State *S) {
     lua_newtable(S);
     luaL_setfuncs(S, audioFuncs, 0);

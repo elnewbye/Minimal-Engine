@@ -2,69 +2,66 @@
 #include "SandboxCommon.h"
 #include "SandboxPlayer.h"
 #include "SandboxProps.h"
-#include "SandboxGravityGun.h"
 #include "SandboxDebug.h"
-#include "SandboxMeshDemo.h"
+#include "PropDevKit.h"
 
 #include "LoadSettings.h"
 #include "Input.h"
 #include "Display.h"
 #include "Audio.h"
-#include "LevelLoader.h"
+#include "../../engine/render/LevelLoader.h"
 #include "../tools/InputKit.h"
 #include "../tools/WorldKit.h"
 #include "../tools/PhysicsKit.h"
-#include "../tools/MeshKit.h"
 #include "../tools/ActorKit.h"
 #include "../tools/DrawKit.h"
 
-void SbBots_Clear();
-void SbBots_SpawnWave(int count);
-void SbBots_FixedStep(float dt, Vector3 playerPos);
-void SbBots_Draw();
+// Cambia a 0 (o quita las llamadas) cuando ya no quieras el modo dev de props.
+#define SANDBOX_ENABLE_PROP_DEV 1
 
 static LevelLoader s_level;
 static bool        s_showGrid = true;
+#if SANDBOX_ENABLE_PROP_DEV
+static bool        s_devCursorFree = false;
+#endif
 
-// ---------------------------------------------------------------------------
-// Armado del mundo de prueba
-// ---------------------------------------------------------------------------
-static void SetupTestPhysicsScene() {
-    SbGun_Reset();
-    SbBots_Clear();
+// Returns the configured sandbox level path from engine.cfg.
+static const char *GetSandboxLevelPath() {
+    SettingsTable engineCfg = Settings_Load("Configs/engine.cfg");
+    return Settings_GetString(engineCfg, "sandbox_level", "Levels/testbed.lvl");
+}
+
+// Sets up the base sandbox physics world without extra props or demo meshes.
+static void SetupEmptyPhysicsScene() {
     SbProps_Clear();
-    MeshKit_Clear();
     PhysicsKit_Clear();
     PhysicsKit_Init(-9.81f);
 
-    WorldKit_AddFloor("kit_ground", 0.0f, 0.0f, 0.0f, 1200.0f, 1200.0f, 1.0f, 0x4A5568FF);
 
-    SbProps_SpawnTestSet();
-    SbBots_SpawnWave(5);
 }
 
-// F5: recarga nivel y reconstruye el mundo.
-// NOTA: SetupTestPhysicsScene() hace PhysicsKit_Clear(), asi que los cuerpos que creo
-// s_level.Load() se borran (el nivel se ve pero no colisiona). Ver SandboxScene::OnStart.
+// Reloads the level after resetting the physics world so level bodies remain intact.
 static void ReloadScene() {
-    SettingsTable engineCfg = Settings_Load("Configs/engine.cfg");
-    const char *lvlPath = Settings_GetString(engineCfg, "sandbox_level", "Levels/testbed.lvl");
+    const char *lvlPath = GetSandboxLevelPath();
+#if SANDBOX_ENABLE_PROP_DEV
+    PropDevKit_Shutdown();
+    s_devCursorFree = false;
+#endif
     s_level.Unload();
-    s_level.Load(lvlPath);
     SbProps_SetupMaterials();
     WorldKit_Clear();
-    SetupTestPhysicsScene();
-    SbMesh_Spawn();
+    SetupEmptyPhysicsScene();
+    s_level.Load(lvlPath);
+    PhysicsKit_OptimizeBroadPhase();
     SbPlayer_Spawn();
+#if SANDBOX_ENABLE_PROP_DEV
+    PropDevKit_Init({ .enabled = true, .savePath = lvlPath });
+#endif
 }
 
-// ---------------------------------------------------------------------------
-// Atajos de desarrollo propios del sandbox
-// ---------------------------------------------------------------------------
+// Handles sandbox-specific keyboard shortcuts.
 static void HandleSandboxHotkeys() {
     if (Input_Pressed(Act::ReloadLevel))    ReloadScene();
-    if (Input_Pressed(Act::ToggleModel))    SbMesh_ToggleModel();
-    if (Input_Pressed(Act::CyclePreset))    SbMesh_CyclePreset();
     if (Input_Pressed(Act::ToggleHitboxes)) SbDebug_Toggle();
 
     if (Input_Pressed(Act::ToggleLightG))   Display_ToggleLight(2);
@@ -72,8 +69,22 @@ static void HandleSandboxHotkeys() {
 
     if (Input_Pressed(Act::ToggleWire))     DrawKit_SetDebugWireframes(!DrawKit_GetDebugWireframes());
     if (Input_Pressed(Act::ToggleGrid))     s_showGrid = !s_showGrid;
+
+#if SANDBOX_ENABLE_PROP_DEV
+    if (IsKeyPressed(KEY_F2)) {
+        s_devCursorFree = !s_devCursorFree;
+        if (s_devCursorFree) EnableCursor();
+        else DisableCursor();
+    }
+    if (IsKeyPressed(KEY_F10)) {
+        if (PropDevKit_SaveToLevel(s_level, GetSandboxLevelPath())) {
+            ReloadScene();
+        }
+    }
+#endif
 }
 
+// Plays test 3D sound effects at the given position on debug hotkeys.
 static void TestAudioHotkeys(Vector3 pos) {
     if (Input_Pressed(Act::Audio1)) {
         Audio_PlayAt3D("src/resources/Sounds/laserSmall_000.ogg", pos.x, pos.y, pos.z, 1.0f, 1.0f);
@@ -86,22 +97,17 @@ static void TestAudioHotkeys(Vector3 pos) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Ciclo de vida (llamado por Game.cpp)
-// ---------------------------------------------------------------------------
+// Initializes physics when the sandbox scene loads.
 static bool OnLoad() {
     SbProps_SetupMaterials();
     PhysicsKit_Init(-9.81f);
-    MeshKit_Init();
-
-    SettingsTable engineCfg = Settings_Load("Configs/engine.cfg");
-    const char *lvlPath = Settings_GetString(engineCfg, "sandbox_level", "Levels/testbed.lvl");
-    s_level.Load(lvlPath);
-    PhysicsKit_OptimizeBroadPhase();
     return true;
 }
 
+// Builds the clean physics scene, loads the level after PhysicsKit_Clear, and spawns the player.
 static bool OnStart() {
+    const char *lvlPath = GetSandboxLevelPath();
+
     if (!s_level.worldSettings.generatorScript.empty()) {
         // TODO: execute generatorScript and rebuild GPU chunks:
         // Script_RunFile(s_level.worldSettings.generatorScript.c_str());
@@ -110,55 +116,83 @@ static bool OnStart() {
     }
 
     WorldKit_Clear();
-    SetupTestPhysicsScene();
-    SbMesh_Spawn();
+    SetupEmptyPhysicsScene();
+    s_level.Load(lvlPath);
+    PhysicsKit_OptimizeBroadPhase();
+
     SbPlayer_Spawn();
 
     SbPlayer_InitCamera();
     SbPlayer_Update();
     DisableCursor();
+
+#if SANDBOX_ENABLE_PROP_DEV
+    s_devCursorFree = false;
+    PropDevKit_Init({ .enabled = true, .savePath = lvlPath });
+#endif
     return true;
 }
 
+// Per-frame sandbox updates and input handling.
 static void OnFrame(float dt) {
-    SbGun_Tick(dt);
     HandleSandboxHotkeys();
 
-    SbPlayer_Update();
-    TestAudioHotkeys(SbPlayer_Camera().position);
-
-    SbGun_Update(SbPlayer_Camera().position, SbPlayer_Forward());
-}
-
-// Paso fijo (100 Hz): el orden importa.
-static void OnFixedUpdate(float tick) {
-    SbGun_FixedStep(SbPlayer_Camera().position, SbPlayer_Forward());
-
-    PhysVec3 pPos{}, pRot{};
-    Vector3 playerPos = SbPlayer_Camera().position;
-    if (SbPlayer_BodyId() != 0 && PhysicsKit_GetTransform(SbPlayer_BodyId(), pPos, pRot)) {
-        playerPos = SbToRay(pPos);
+#if SANDBOX_ENABLE_PROP_DEV
+    if (!s_devCursorFree) {
+        SbPlayer_Update();
     }
-    SbBots_FixedStep(tick, playerPos);
+    PropDevKit_Update(dt, SbPlayer_Camera());
+#else
+    (void)dt;
+    SbPlayer_Update();
+#endif
 
-    ActorKit_UpdateAll(tick);
-    SbPlayer_ClearJump();      // el salto encolado ya fue consumido por ActorKit
-    PhysicsKit_Step(tick);
-    WorldKit_Update(tick);
-    MeshKit_Update(tick);
+    TestAudioHotkeys(SbPlayer_Camera().position);
 }
 
+// Fixed-timestep simulation (100 Hz): advances physics and syncs level entity transforms.
+static void OnFixedUpdate(float tick) {
+    ActorKit_UpdateAll(tick);
+    SbPlayer_ClearJump();
+    PhysicsKit_Step(tick);
+    s_level.SyncPhysics();
+    WorldKit_Update(tick);
+}
+
+// Renders the 3D sandbox world, level geometry, and debug overlays.
 static void OnRender3D() {
     if (s_showGrid) {
         DrawKit_DrawGrid(20, 1.0f);
     }
     WorldKit_Draw();
     s_level.DrawWithCamera(Display_LightingShader(), SbPlayer_Camera());
-    SbProps_Draw(SbGun_Held());
-    SbBots_Draw();
+    SbProps_Draw(0);
+#if SANDBOX_ENABLE_PROP_DEV
+    PropDevKit_Draw3D();
+#endif
     SbDebug_Draw(SbPlayer_Camera().position, SbPlayer_Forward());
 }
 
+#if SANDBOX_ENABLE_PROP_DEV
+static void OnRender2D() {
+    PropDevKit_Draw2D();
+    if (PropDevKit_IsEnabled()) {
+        Rectangle saveBtn{ 26.0f, 214.0f, 230.0f, 26.0f };
+        Vector2 mp = GetMousePosition();
+        bool hover = CheckCollisionPointRec(mp, saveBtn);
+        DrawRectangleRec(saveBtn, hover ? ColorBrightness(MAROON, 0.2f) : MAROON);
+        DrawRectangleLinesEx(saveBtn, 1.5f, hover ? WHITE : LIGHTGRAY);
+        DrawText("Guardar Nivel [F5]", (int)saveBtn.x + 10, (int)saveBtn.y + 5, 15, WHITE);
+        if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+            if (PropDevKit_SaveToLevel(s_level, GetSandboxLevelPath())) {
+                ReloadScene();
+            }
+        }
+    }
+}
+#endif
+
+// Cleans up scene entities, level resources, and physics world on shutdown.
 static void OnShutdown() {
     double t0 = GetTime();
     auto lap = [&](const char *name) {
@@ -167,15 +201,16 @@ static void OnShutdown() {
         t0 = t;
     };
 
-    SbGun_Reset();
-    SbBots_Clear();
+#if SANDBOX_ENABLE_PROP_DEV
+    PropDevKit_Shutdown();
+    s_devCursorFree = false;
+#endif
     SbPlayer_Reset();
     SbProps_Clear();
     ActorKit_Clear();        lap("ActorKit");
-    MeshKit_Shutdown();      lap("MeshKit");
     WorldKit_Clear();        lap("WorldKit");
 
-    // Descargar el nivel ANTES que la fisica: Unload() destruye sus cuerpos.
+    // Unload the level before shutting down physics so level bodies are destroyed cleanly.
     s_level.Unload();        lap("LevelUnload");
     PhysicsKit_Shutdown();   lap("PhysicsKit");
 }
@@ -191,6 +226,9 @@ const Scene *Sandbox_GetScene() {
     scene.onFrame       = OnFrame;
     scene.onFixedUpdate = OnFixedUpdate;
     scene.onRender3D    = OnRender3D;
+#if SANDBOX_ENABLE_PROP_DEV
+    scene.onRender2D    = OnRender2D;
+#endif
     scene.getCamera     = GetCamera;
     return &scene;
 }

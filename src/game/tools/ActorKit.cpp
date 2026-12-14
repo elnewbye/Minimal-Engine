@@ -18,6 +18,7 @@ std::vector<ActorState> g_actors;
 uint32_t                g_nextId       = 1;
 ActorVec3               g_sharedTarget = { 0.0f, 1.0f, 0.0f };
 
+// Finds a mutable actor state by ID, or returns nullptr if not found.
 ActorState *FindMutable(uint32_t id) {
     for (auto &a : g_actors) {
         if (a.id == id) return &a;
@@ -25,6 +26,7 @@ ActorState *FindMutable(uint32_t id) {
     return nullptr;
 }
 
+// Unpacks a 32-bit RGBA integer into a Raylib Color.
 Color ToRlColor(uint32_t rgba) {
     return Color{
         static_cast<unsigned char>((rgba >> 24) & 0xFF),
@@ -34,6 +36,7 @@ Color ToRlColor(uint32_t rgba) {
     };
 }
 
+// Reads position and linear velocity from a linked physics body into the actor state.
 void SyncFromPhysics(ActorState &a) {
     if (a.desc.physBodyId == 0) return;
     PhysVec3 p{};
@@ -47,6 +50,7 @@ void SyncFromPhysics(ActorState &a) {
     }
 }
 
+// Pushes actor transform and velocity back to its linked physics body and world piece.
 void SyncToWorldAndPhysics(ActorState &a) {
     if (a.desc.physBodyId != 0) {
         if (a.desc.kind == ActorKind::Player) {
@@ -70,6 +74,7 @@ void SyncToWorldAndPhysics(ActorState &a) {
     }
 }
 
+// Updates player orientation, ground check, movement acceleration, friction, and jumping.
 void UpdatePlayer(ActorState &a, float dt) {
     a.yaw   += a.input.turnYaw * a.desc.turnSpeed * dt;
     a.pitch  = std::clamp(a.pitch + a.input.turnPitch * a.desc.turnSpeed * dt, -1.4f, 1.4f);
@@ -143,6 +148,7 @@ void UpdatePlayer(ActorState &a, float dt) {
     }
 }
 
+// Updates vehicle flight or hover movement using manual input or autopilot toward g_sharedTarget.
 void UpdateVehicle(ActorState &a, float dt) {
     float forward   = a.input.moveForward;
     float right     = a.input.moveRight;
@@ -210,6 +216,7 @@ void UpdateVehicle(ActorState &a, float dt) {
     }
 }
 
+// Aims a turret toward g_sharedTarget within detection range and fires when in attack range.
 void UpdateTurret(ActorState &a, float dt) {
     (void)dt;
     float dx = g_sharedTarget.x - a.pos.x;
@@ -231,6 +238,7 @@ void UpdateTurret(ActorState &a, float dt) {
     }
 }
 
+// Draws fallback 3D primitives for an active, alive actor that has no world piece.
 void DrawSingleActor(const ActorState &a) {
     if (!a.active || !a.alive) return;
     if (a.desc.worldPieceId != 0) return;
@@ -262,6 +270,7 @@ void DrawSingleActor(const ActorState &a) {
 
 } // namespace
 
+// Stops movement loops, destroys all spawned actors, and resets the ID counter.
 void ActorKit_Clear() {
     for (const auto &a : g_actors) {
         if (a.desc.moveSound) {
@@ -272,6 +281,7 @@ void ActorKit_Clear() {
     g_nextId = 1;
 }
 
+// Spawns a new actor from a descriptor and returns its assigned ID.
 uint32_t ActorKit_Spawn(const ActorDesc &desc) {
     ActorState st;
     st.id     = g_nextId++;
@@ -287,6 +297,7 @@ uint32_t ActorKit_Spawn(const ActorDesc &desc) {
     return st.id;
 }
 
+// Removes an actor by ID, stopping any looping movement sound first.
 bool ActorKit_Destroy(uint32_t actorId) {
     for (size_t i = 0; i < g_actors.size(); ++i) {
         if (g_actors[i].id == actorId) {
@@ -300,6 +311,7 @@ bool ActorKit_Destroy(uint32_t actorId) {
     return false;
 }
 
+// Sets the control input state for the specified actor.
 bool ActorKit_SetInput(uint32_t actorId, const ActorInput &input) {
     ActorState *a = FindMutable(actorId);
     if (!a) return false;
@@ -307,11 +319,13 @@ bool ActorKit_SetInput(uint32_t actorId, const ActorInput &input) {
     return true;
 }
 
+// Sets the shared target position used by AI turrets and autopilot vehicles.
 bool ActorKit_SetTargetPos(ActorVec3 targetPos) {
     g_sharedTarget = targetPos;
     return true;
 }
 
+// Applies damage to an alive actor and marks it dead when HP reaches zero.
 bool ActorKit_Damage(uint32_t actorId, float amount) {
     ActorState *a = FindMutable(actorId);
     if (!a || !a->alive || amount <= 0.0f) return false;
@@ -326,6 +340,7 @@ bool ActorKit_Damage(uint32_t actorId, float amount) {
     return true;
 }
 
+// Restores HP on an alive actor up to its maximum health cap.
 bool ActorKit_Heal(uint32_t actorId, float amount) {
     ActorState *a = FindMutable(actorId);
     if (!a || !a->alive || amount <= 0.0f) return false;
@@ -334,6 +349,7 @@ bool ActorKit_Heal(uint32_t actorId, float amount) {
     return true;
 }
 
+// Updates all active, alive actors, handling cooldowns, physics sync, actions, and movement audio.
 void ActorKit_UpdateAll(float dt) {
     if (dt <= 0.0f) return;
 
@@ -374,21 +390,25 @@ void ActorKit_UpdateAll(float dt) {
     }
 }
 
+// Renders all actors using their fallback primitive geometry.
 void ActorKit_DrawAll() {
     for (const auto &a : g_actors) {
         DrawSingleActor(a);
     }
 }
 
+// Returns the number of currently registered actors.
 size_t ActorKit_Count() {
     return g_actors.size();
 }
 
+// Returns a read-only pointer to the actor at the given index, or nullptr if out of bounds.
 const ActorState *ActorKit_Get(size_t index) {
     if (index >= g_actors.size()) return nullptr;
     return &g_actors[index];
 }
 
+// Finds a read-only actor state by ID, or returns nullptr if not found.
 const ActorState *ActorKit_FindById(uint32_t actorId) {
     return FindMutable(actorId);
 }

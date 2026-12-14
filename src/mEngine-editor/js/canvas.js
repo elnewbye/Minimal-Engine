@@ -1,16 +1,13 @@
-// Módulo de Canvas de Nodos y Flujo de Nivel (Fabric.js)
+// Canvas de nodos y flujo de nivel (Fabric.js). Ahora vive en una pestaña del centro.
 
 const NodeCanvas = (() => {
   let fabricCanvas = null;
   let drawMode = false;
   let currentColor = '#F4FB26';
-  let originPanelId = null;
 
   function ensureInit() {
-    if (fabricCanvas) {
-      resize();
-      return;
-    }
+    if (fabricCanvas) { resize(); return; }
+    if (typeof fabric === 'undefined') return;
     const wrapper = document.getElementById('canvas-wrapper');
     const canvasEl = document.getElementById('mindMapCanvas');
     if (!wrapper || !canvasEl || wrapper.clientWidth === 0 || wrapper.clientHeight === 0) return;
@@ -23,7 +20,6 @@ const NodeCanvas = (() => {
       selection: true,
       preserveObjectStacking: true
     });
-
     fabricCanvas.on('selection:created', () => { if (drawMode) setDrawMode(false); });
     fabricCanvas.on('selection:updated', () => { if (drawMode) setDrawMode(false); });
   }
@@ -37,6 +33,9 @@ const NodeCanvas = (() => {
     fabricCanvas.calcOffset();
     fabricCanvas.renderAll();
   }
+
+  // Se llama cuando la pestaña Canvas pasa a ser visible
+  function activate() { setTimeout(() => { ensureInit(); resize(); }, 30); }
 
   function setDrawMode(on) {
     drawMode = on;
@@ -56,14 +55,11 @@ const NodeCanvas = (() => {
     const rect = new fabric.Rect({
       width: w, height: 40, fill: currentColor, rx: 8, ry: 8,
       stroke: '#232529', strokeWidth: 1,
-      left: fabricCanvas.width / 2 - w / 2,
-      top: fabricCanvas.height / 2 - 20
+      left: fabricCanvas.width / 2 - w / 2, top: fabricCanvas.height / 2 - 20
     });
     const label = new fabric.Text(text, {
-      fontSize: 13, fontFamily: 'IBM Plex Mono, monospace', fontWeight: '600',
-      fill: '#17180A',
-      left: fabricCanvas.width / 2 - w / 2 + 12,
-      top: fabricCanvas.height / 2 - 8
+      fontSize: 13, fontFamily: 'IBM Plex Mono, monospace', fontWeight: '600', fill: '#17180A',
+      left: fabricCanvas.width / 2 - w / 2 + 12, top: fabricCanvas.height / 2 - 8
     });
     const group = new fabric.Group([rect, label], { hasControls: true });
     fabricCanvas.add(group);
@@ -76,8 +72,7 @@ const NodeCanvas = (() => {
     if (!fabricCanvas) return;
     const text = prompt('Anotación:') || 'Nota';
     const t = new fabric.Text(text, {
-      fontSize: 16, fontFamily: 'Inter, sans-serif',
-      fill: currentColor,
+      fontSize: 16, fontFamily: 'Inter, sans-serif', fill: currentColor,
       left: fabricCanvas.width / 2, top: fabricCanvas.height / 2
     });
     fabricCanvas.add(t);
@@ -102,26 +97,7 @@ const NodeCanvas = (() => {
     fabricCanvas.renderAll();
   }
 
-  function open(fromPanelId = null) {
-    originPanelId = fromPanelId;
-    if (fromPanelId) {
-      document.getElementById(fromPanelId).classList.remove('open');
-    }
-    document.getElementById('panel-canvas').classList.add('open');
-    setTimeout(() => { ensureInit(); resize(); }, 50);
-  }
-
-  function close() {
-    document.getElementById('panel-canvas').classList.remove('open');
-    if (originPanelId) {
-      document.getElementById(originPanelId).classList.add('open');
-      originPanelId = null;
-    }
-  }
-
   function bindEvents() {
-    document.getElementById('btn-open-canvas').addEventListener('click', () => open(null));
-    document.getElementById('btn-close-canvas').addEventListener('click', close);
     document.getElementById('btn-canvas-node').addEventListener('click', addNode);
     document.getElementById('btn-canvas-text').addEventListener('click', addText);
     document.getElementById('btn-draw-mode').addEventListener('click', () => { ensureInit(); setDrawMode(!drawMode); });
@@ -131,11 +107,8 @@ const NodeCanvas = (() => {
     });
     document.getElementById('btn-canvas-delete').addEventListener('click', deleteSelected);
     document.getElementById('btn-canvas-clear').addEventListener('click', clearAll);
-
-    document.querySelectorAll('.btn-canvas-toggle').forEach(btn => {
-      btn.addEventListener('click', () => open(btn.dataset.origin));
-    });
+    new ResizeObserver(resize).observe(document.getElementById('canvas-wrapper'));
   }
 
-  return { resize, bindEvents };
+  return { resize, activate, bindEvents };
 })();

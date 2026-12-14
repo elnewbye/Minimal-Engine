@@ -4,27 +4,27 @@
 #include <raylib.h>
 #include "Input.h"
 
-// InputKit: conecta el sistema de acciones (Input.h) con el juego.
-// Define las acciones con sus teclas/mouse/gamepad por defecto, las carga/guarda en
-// Configs/input.cfg y ofrece ayudas de alto nivel (mirada con mouse + stick derecho).
+// InputKit: connects the action system (Input.h) with the game.
+// Defines actions with default keyboard/mouse/gamepad bindings, loads/saves them in
+// Configs/input.cfg, and provides high-level helpers (mouse + right-stick look).
 //
-// Uso en el juego:   if (Input_Pressed(Act::Jump)) ...      float f = Input_Axis(Act::MoveForward);
+// Game usage:   if (Input_Pressed(Act::Jump)) ...      float f = Input_Axis(Act::MoveForward);
 
-// Nombres de acciones (constantes para evitar errores de tipeo).
+// Action names (constants to avoid typos).
 namespace Act {
-    // Jugador
-    constexpr const char *MoveForward  = "move_forward";   // eje: W/S, stick izquierdo Y
-    constexpr const char *MoveRight    = "move_right";     // eje: D/A, stick izquierdo X
-    constexpr const char *LookX        = "look_x";         // eje: flechas, stick derecho X
-    constexpr const char *LookY        = "look_y";         // eje: flechas, stick derecho Y
+    // Player
+    constexpr const char *MoveForward  = "move_forward";   // axis: W/S, left stick Y
+    constexpr const char *MoveRight    = "move_right";     // axis: D/A, left stick X
+    constexpr const char *LookX        = "look_x";         // axis: arrow keys, right stick X
+    constexpr const char *LookY        = "look_y";         // axis: arrow keys, right stick Y
     constexpr const char *Jump         = "jump";
     constexpr const char *Boost        = "boost";
-    constexpr const char *Fire         = "fire";           // lanzar objeto sujetado
-    constexpr const char *Drop         = "drop";           // soltar objeto
+    constexpr const char *Fire         = "fire";           // launch held object
+    constexpr const char *Drop         = "drop";           // drop held object
     constexpr const char *SpawnProp    = "spawn_prop";
     constexpr const char *CycleShape   = "cycle_shape";
     constexpr const char *ToggleCursor = "toggle_cursor";
-    // Desarrollo / debug
+    // Dev / debug
     constexpr const char *DebugProfiler  = "debug_profiler";
     constexpr const char *Fullscreen     = "fullscreen";
     constexpr const char *ReloadLevel    = "reload_level";
@@ -41,31 +41,30 @@ namespace Act {
     constexpr const char *Audio3         = "audio_test_3";
 }
 
-// Carga Configs/input.cfg (si existe), completa con los valores por defecto las acciones
-// que falten y guarda el archivo si hubo cambios. Llamar tras InitWindow().
+// Loads Configs/input.cfg if present, fills in missing default actions, and saves if changed; call after InitWindow().
 void InputKit_Init(const char *cfgPath = "Configs/input.cfg");
 
-// Definicion de una accion con sus bindings por defecto (para que cada escena registre las suyas).
+// Definition of an action and its default bindings (so each scene can register its own).
 struct InputKitDef {
     const char *name;
     InputKind   kind;
-    int         keyPos, keyNeg;       // 0  = sin tecla
-    int         mousePos, mouseNeg;   // -1 = sin boton de mouse
-    int         padBtnPos, padBtnNeg; // -1 = sin boton de mando
-    int         padAxis;              // -1 = sin eje de mando
+    int         keyPos, keyNeg;       // 0  = no key
+    int         mousePos, mouseNeg;   // -1 = no mouse button
+    int         padBtnPos, padBtnNeg; // -1 = no gamepad button
+    int         padAxis;              // -1 = no gamepad axis
     float       padScale;
     bool        padTrigger;
 };
 
-// Define las acciones que falten (config nueva o de una version anterior) y guarda input.cfg si hubo cambios.
+// Registers any missing action definitions and saves input.cfg if any were added.
 void InputKit_Ensure(const InputKitDef *defs, int count, const char *cfgPath = "Configs/input.cfg");
 
-// Rotacion de camara en radianes para este frame: x = derecha (+), y = abajo (+).
-// Suma mouse (solo si mouseActive, p. ej. cursor capturado) y stick derecho / flechas (por segundo * dt).
+// Returns camera rotation deltas in radians for this frame (x = right (+), y = down (+)) from mouse and right stick/arrows.
 Vector2 InputKit_Look(float dt, bool mouseActive);
 
-// Sensibilidades (radianes por pixel de mouse / radianes por segundo a tope de stick).
+// Sets mouse look sensitivity in radians per pixel.
 void InputKit_SetMouseSensitivity(float radiansPerPixel);
+// Sets gamepad look speed in radians per second at full stick deflection.
 void InputKit_SetPadLookSpeed(float radiansPerSecond);
 
 #endif

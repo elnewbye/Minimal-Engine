@@ -75,20 +75,32 @@ struct ActorState {
     ActorInput  input;
 };
 
+// Destroys all spawned actors and resets actor IDs.
 void ActorKit_Clear();
+// Spawns an actor from a descriptor and returns its unique ID.
 uint32_t ActorKit_Spawn(const ActorDesc &desc);
+// Destroys the actor matching the given ID, returning true if found.
 bool ActorKit_Destroy(uint32_t actorId);
 
+// Updates the input state for the specified actor.
 bool ActorKit_SetInput(uint32_t actorId, const ActorInput &input);
+// Sets the shared target position used by autonomous vehicles and turrets.
 bool ActorKit_SetTargetPos(ActorVec3 targetPos); // Referencia compartida para Vehicle / Turret
+// Applies damage to an actor, returning true if applied.
 bool ActorKit_Damage(uint32_t actorId, float amount);
+// Heals an actor up to its maximum HP, returning true if applied.
 bool ActorKit_Heal(uint32_t actorId, float amount);
 
+// Updates simulation state and synchronization for all active actors over dt.
 void ActorKit_UpdateAll(float dt);
+// Renders fallback 3D shapes for all active actors without a world piece.
 void ActorKit_DrawAll();
 
+// Returns the total number of actors currently stored.
 size_t            ActorKit_Count();
+// Returns a read-only pointer to the actor at index, or nullptr if out of range.
 const ActorState *ActorKit_Get(size_t index);
+// Finds a read-only actor state by ID, or returns nullptr if not found.
 const ActorState *ActorKit_FindById(uint32_t actorId);
 
 #endif

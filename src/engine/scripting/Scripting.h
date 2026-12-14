@@ -4,25 +4,31 @@
 #include <raylib.h>
 
 //----------------------------------------------------------------------------------
-// Scripting con Lua: recarga automática al guardar cualquier .lua de la carpeta
-// del script principal o al forzar recarga (p. ej. con F9).
+// Lua scripting: automatic reload when saving any .lua file in the main script's
+// directory or when forcing a reload (e.g., with F9).
 //----------------------------------------------------------------------------------
 
+// Initializes the Lua scripting state and loads mainScript.
 void Script_Init(const char *mainScript);
+// Closes the Lua state and shuts down scripting.
 void Script_Shutdown();
 
-// Registra un float para que el script lo lea/modifique como tune.NOMBRE.
-// Al recargar, todos vuelven a su valor original antes de ejecutar el script.
+// Registers a float so scripts can read/write it as tune.NAME; values reset to original on reload.
 void Script_Tunable(const char *name, float *ptr);
 
-// Una vez por frame: detecta cambios en los .lua (recarga automática).
+// Polls once per frame for .lua file changes and triggers automatic or forced reloads.
 void Script_Poll(float delta, bool forceReload);
 
-// Ganchos opcionales hacia Lua
+// Optional hooks into Lua
+// Calls the Lua on_update(dt) hook if defined.
 void Script_OnUpdate(float dt);
+// Calls the Lua on_fire() hook if defined.
 void Script_OnFire();
+// Calls the Lua on_asteroid_destroyed(radius, x, y, z) hook if defined.
 void Script_OnAsteroidDestroyed(float radius, Vector3 pos);
+// Calls the Lua on_hit(amount) hook if defined.
 void Script_OnHit(float amount);
+// Calls the Lua on_draw_hud() hook if defined.
 void Script_OnDrawHud();
 
 #endif

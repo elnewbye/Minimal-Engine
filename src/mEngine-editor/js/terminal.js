@@ -1,8 +1,6 @@
-// Módulo de Terminal Integrada (xterm.js) y Ejecución de Scripts/Builds
+// Consola integrada (xterm.js) y Build & Run. Ahora son pestañas del dock inferior.
 
 const TerminalDrawer = (() => {
-  let drawerOpen = false;
-  let activeTab = 'terminal';
   let xterm = null;
   let fitAddon = null;
   let terminalStarted = false;
@@ -13,40 +11,9 @@ const TerminalDrawer = (() => {
   let visualSelectedPath = null;
   const RUNNABLE_EXTENSIONS = ['py', 'sh', 'lua'];
 
-  function toggle() {
-    drawerOpen = !drawerOpen;
-    const drawer = document.getElementById('terminal-drawer');
-    drawer.classList.toggle('open', drawerOpen);
-    document.getElementById('term-collapse-btn').textContent = drawerOpen ? '▼' : '▲';
-
-    if (drawerOpen) {
-      if (activeTab === 'terminal') startTerminalIfNeeded();
-      else loadVisualDir();
-      setTimeout(() => { if (fitAddon) fitAddon.fit(); pushResize(); }, 200);
-    }
-    setTimeout(() => {
-      window.dispatchEvent(new Event('resize'));
-    }, 250);
-  }
-
-  function switchTab(tab) {
-    activeTab = tab;
-    document.getElementById('term-tab-terminal').classList.toggle('active', tab === 'terminal');
-    document.getElementById('term-tab-visual').classList.toggle('active', tab === 'visual');
-    document.getElementById('terminal-view').style.display = tab === 'terminal' ? 'block' : 'none';
-    document.getElementById('visual-view').style.display = tab === 'visual' ? 'flex' : 'none';
-
-    if (!drawerOpen) { toggle(); return; }
-    if (tab === 'terminal') {
-      startTerminalIfNeeded();
-      setTimeout(() => { if (fitAddon) fitAddon.fit(); pushResize(); }, 100);
-    } else {
-      loadVisualDir();
-    }
-  }
-
-function ensureXtermUI() {
-    if (xterm) return;
+  function ensureXtermUI() {
+    if (xterm) return true;
+    if (typeof Terminal === 'undefined' || typeof FitAddon === 'undefined') return false;
     xterm = new Terminal({
       fontSize: 13,
       fontFamily: "'IBM Plex Mono', monospace",
@@ -65,33 +32,66 @@ function ensureXtermUI() {
         if (xterm) xterm.write(event.payload);
       });
     }
+    return true;
   }
 
   async function startTerminalIfNeeded() {
-    ensureXtermUI();
-    if (terminalStarted) return;
+    if (!ensureXtermUI()) return false;
+    if (terminalStarted) return true;
     const res = await EngineBridge.terminalStart();
-    if (!res.ok) {
-      xterm.write(`\r\n\x1b[33m[mEngine Terminal]\x1b[0m Conecta el comando PTY en Tauri para activar la shell (${res.error}).\r\n`);
-      return;
+    if (!res || !res.ok) {
+      xterm.write(`\r\n\x1b[33m[mEngine Console]\x1b[0m Conecta el comando PTY en Tauri para activar la shell (${res && res.error}).\r\n`);
+      return false;
     }
     terminalStarted = true;
-    setTimeout(() => { fitAddon.fit(); pushResize(); }, 100);
+    setTimeout(fit, 100);
+    return true;
   }
 
-  function pushResize() {
+  function fit() {
+    if (!fitAddon) return;
+    try { fitAddon.fit(); } catch (_) { return; }
     if (xterm && terminalStarted) EngineBridge.terminalResize(xterm.rows, xterm.cols);
   }
 
+  // Lo llama el dock cuando una pestaña inferior pasa a ser visible
+  function onShown(tab) {
+    if (tab === 'console') {
+      startTerminalIfNeeded().then(() => setTimeout(fit, 60));
+    } else if (tab === 'build') {
+      loadVisualDir();
+    }
+  }
+
+  async function runCommand(command) {
+    Dock.showBottom('console');
+    const ok = await startTerminalIfNeeded();
+    if (!ok) { showToast('Console', 'La shell no está disponible (falta el backend PTY de Tauri).'); return false; }
+    await EngineBridge.terminalWrite(`${command}\n`);
+    return true;
+  }
+
+  // ───────── Build & Run ─────────
   async function loadVisualDir(path) {
-    const target = path || visualCurrentPath;
-    const res = target
-      ? await EngineBridge.fsListDir(target)
-      : await (async () => { const h = await EngineBridge.fsHomeDir(); return h.ok ? EngineBridge.fsListDir(h.path) : h; })();
-    if (!res || !res.ok) return;
+    let target = path || visualCurrentPath;
+    if (!target) {
+      const s = await EngineBridge.fsSrcDir();
+      if (s && s.ok && s.path) {
+        target = s.path;
+      } else {
+        const h = await EngineBridge.fsHomeDir();
+        target = (h && h.ok && h.path) ? h.path : '';
+      }
+    }
+    const res = await EngineBridge.fsListDir(target);
+    if (!res || !res.ok) {
+      const list = document.getElementById('visual-file-list');
+      if (list) list.innerHTML = '<div class="explorer-empty">No se pudo leer el directorio.</div>';
+      return;
+    }
     visualCurrentPath = res.path;
     visualParentPath = res.parent;
-    visualEntries = res.entries;
+    visualEntries = res.entries || [];
     visualSelectedPath = null;
     renderVisualList();
     updateVisualDetail(null);
@@ -124,10 +124,11 @@ function ensureXtermUI() {
   function updateVisualDetail(path) {
     const nameEl = document.getElementById('visual-detail-name');
     const runBtn = document.getElementById('btn-run-file');
-    const label = document.querySelector('#visual-detail span:first-child');
+    const label = document.getElementById('visual-detail-label');
     if (!path) {
       nameEl.style.display = 'none';
       label.style.display = 'block';
+      label.textContent = 'Selecciona un script (.py, .sh, .lua) o ejecutable para lanzarlo.';
       runBtn.disabled = true;
       return;
     }
@@ -146,19 +147,13 @@ function ensureXtermUI() {
     const q = `"${visualSelectedPath.replace(/"/g, '\\"')}"`;
     const cmdMap = { py: `python3 ${q}`, sh: `bash ${q}`, lua: `lua ${q}` };
     const command = cmdMap[ext];
-    if (!command) return;
-
-    switchTab('terminal');
-    await startTerminalIfNeeded();
-    await EngineBridge.terminalWrite(`${command}\n`);
+    if (command) await runCommand(command);
   }
 
   function bindEvents() {
-    document.getElementById('terminal-toggle-bar').addEventListener('click', toggle);
-    document.getElementById('term-tab-terminal').addEventListener('click', (e) => { e.stopPropagation(); switchTab('terminal'); });
-    document.getElementById('term-tab-visual').addEventListener('click', (e) => { e.stopPropagation(); switchTab('visual'); });
     document.getElementById('btn-run-file').addEventListener('click', runSelectedFile);
+    new ResizeObserver(() => fit()).observe(document.getElementById('xterm-container'));
   }
 
-  return { bindEvents, loadVisualDir, selectVisualFile };
+  return { bindEvents, onShown, fit, runCommand, loadVisualDir, selectVisualFile };
 })();

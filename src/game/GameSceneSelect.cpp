@@ -7,6 +7,7 @@
 // Unico lugar donde se decide que escena corre.
 // En Configs/engine.cfg:   scene = sandbox        (por defecto)
 //                          scene = spaceflight
+// Reads the configured scene name and returns the matching scene definition.
 const Scene *Scene_Select() {
     SettingsTable cfg = Settings_Load("Configs/engine.cfg");
     const char *name = Settings_GetString(cfg, "scene", "sandbox");

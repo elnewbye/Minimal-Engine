@@ -48,6 +48,7 @@ std::vector<ActiveProjectile>               g_projectiles;
 std::vector<TracerBeam>                     g_tracers;
 uint32_t                                    g_nextDefId = 1;
 
+// Unpacks a 32-bit RGBA color into a Raylib Color struct.
 Color ToRlColor(uint32_t rgba) {
     return Color{
         static_cast<unsigned char>((rgba >> 24) & 0xFF),
@@ -57,22 +58,25 @@ Color ToRlColor(uint32_t rgba) {
     };
 }
 
+// Returns a uniform random float in [minVal, maxVal].
 float RandUniform(float minVal, float maxVal) {
     float t = static_cast<float>(std::rand()) / static_cast<float>(RAND_MAX);
     return minVal + t * (maxVal - minVal);
 }
 
+// Normalizes a WeaponVec3 or returns a default forward direction if near zero length.
 WeaponVec3 Normalize(WeaponVec3 v) {
     float len = std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
     if (len <= 1e-6f) return { 0.0f, 0.0f, -1.0f };
     return { v.x / len, v.y / len, v.z / len };
 }
 
+// Perturbs a unit direction vector by random yaw and pitch offsets within spreadRad.
 WeaponVec3 ApplySpread(WeaponVec3 dir, float spreadRad) {
     WeaponVec3 base = Normalize(dir);
     if (spreadRad <= 1e-5f) return base;
 
-    // Vector ortogonal arbitrario para construir base local (right, up, forward)
+    // Arbitrary helper vector to build a local orthonormal basis (right, up, forward)
     WeaponVec3 helper = (std::fabs(base.y) < 0.9f)
         ? WeaponVec3{ 0.0f, 1.0f, 0.0f }
         : WeaponVec3{ 1.0f, 0.0f, 0.0f };
@@ -99,7 +103,7 @@ WeaponVec3 ApplySpread(WeaponVec3 dir, float spreadRad) {
     });
 }
 
-// Intersección rayo-esfera simple contra actores vivos (excluyendo al tirador)
+// Simple ray-sphere intersection against alive actors (excluding the shooter)
 bool RaycastActors(WeaponVec3 origin, WeaponVec3 dir, float maxDist, uint32_t shooterId,
                    float &outDist, uint32_t &outActorId, WeaponVec3 &outHitPos) {
     outDist    = maxDist;
@@ -138,6 +142,7 @@ bool RaycastActors(WeaponVec3 origin, WeaponVec3 dir, float maxDist, uint32_t sh
     return hitAny;
 }
 
+// Checks if an active projectile overlaps any alive actor other than its owner.
 bool CheckProjectileHitActor(const ActiveProjectile &p, uint32_t &outActorId) {
     size_t count = ActorKit_Count();
     for (size_t i = 0; i < count; ++i) {
@@ -158,6 +163,7 @@ bool CheckProjectileHitActor(const ActiveProjectile &p, uint32_t &outActorId) {
     return false;
 }
 
+// Finds a registered weapon definition entry by ID, or returns nullptr if not found.
 const WeaponDefEntry *FindDef(uint32_t weaponDefId) {
     for (const auto &entry : g_defs) {
         if (entry.id == weaponDefId) return &entry;
@@ -167,6 +173,7 @@ const WeaponDefEntry *FindDef(uint32_t weaponDefId) {
 
 } // namespace
 
+// Clears all weapon definitions, equipped states, projectiles, tracers, and resets IDs.
 void WeaponKit_Clear() {
     g_defs.clear();
     g_equipped.clear();
@@ -175,6 +182,7 @@ void WeaponKit_Clear() {
     g_nextDefId = 1;
 }
 
+// Registers a weapon descriptor and returns its new weapon definition ID.
 uint32_t WeaponKit_Register(const WeaponDesc &desc) {
     WeaponDefEntry entry;
     entry.id   = g_nextDefId++;
@@ -185,11 +193,13 @@ uint32_t WeaponKit_Register(const WeaponDesc &desc) {
     return entry.id;
 }
 
+// Returns a pointer to the registered WeaponDesc for weaponDefId, or nullptr if not found.
 const WeaponDesc *WeaponKit_GetDef(uint32_t weaponDefId) {
     const WeaponDefEntry *entry = FindDef(weaponDefId);
     return entry ? &entry->desc : nullptr;
 }
 
+// Equips weaponDefId on actorId with full ammo and reset cooldown/reload timers.
 bool WeaponKit_Equip(uint32_t actorId, uint32_t weaponDefId) {
     const WeaponDefEntry *def = FindDef(weaponDefId);
     if (!def || actorId == 0) return false;
@@ -204,22 +214,26 @@ bool WeaponKit_Equip(uint32_t actorId, uint32_t weaponDefId) {
     return true;
 }
 
+// Removes the equipped weapon entry for actorId, returning true if one was equipped.
 bool WeaponKit_Unequip(uint32_t actorId) {
     return g_equipped.erase(actorId) > 0;
 }
 
+// Returns the equipped weapon definition ID for actorId, or 0 if none is equipped.
 uint32_t WeaponKit_GetEquipped(uint32_t actorId) {
     auto it = g_equipped.find(actorId);
     if (it == g_equipped.end()) return 0;
     return it->second.weaponDefId;
 }
 
+// Returns the current magazine ammo count for actorId, or 0 if none is equipped.
 int WeaponKit_GetAmmo(uint32_t actorId) {
     auto it = g_equipped.find(actorId);
     if (it == g_equipped.end()) return 0;
     return it->second.ammo;
 }
 
+// Starts reloading the weapon equipped on actorId if ammo is below max and not already reloading.
 bool WeaponKit_StartReload(uint32_t actorId) {
     auto it = g_equipped.find(actorId);
     if (it == g_equipped.end()) return false;
@@ -233,6 +247,7 @@ bool WeaponKit_StartReload(uint32_t actorId) {
     return true;
 }
 
+// Attempts to fire actorId's equipped weapon from origin along dir, returning fire/hit results.
 WeaponFireResult WeaponKit_TryFire(uint32_t actorId, WeaponVec3 origin, WeaponVec3 dir) {
     WeaponFireResult res{};
 
@@ -315,6 +330,7 @@ WeaponFireResult WeaponKit_TryFire(uint32_t actorId, WeaponVec3 origin, WeaponVe
     return res;
 }
 
+// Advances cooldowns, reloads, projectiles, collisions, and tracer lifetimes over dt.
 void WeaponKit_Update(float dt) {
     if (dt <= 0.0f) return;
 
@@ -364,6 +380,7 @@ void WeaponKit_Update(float dt) {
     }
 }
 
+// Renders active projectiles as spheres and hitscan tracers as 3D lines.
 void WeaponKit_Draw() {
     for (const auto &p : g_projectiles) {
         DrawSphere(Vector3{ p.pos.x, p.pos.y, p.pos.z }, p.radius, ToRlColor(p.color));
@@ -378,6 +395,7 @@ void WeaponKit_Draw() {
     }
 }
 
+// Returns the number of currently active projectiles.
 size_t WeaponKit_ProjectileCount() {
     return g_projectiles.size();
 }

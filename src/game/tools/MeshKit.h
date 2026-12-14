@@ -29,17 +29,26 @@ struct MeshKitDesc {
     Color               accentColor  = GOLD;
 };
 
+// Initializes MeshKit state and resets entry IDs.
 void MeshKit_Init();
+// Destroys all MeshKit entries and releases their world and physics resources.
 void MeshKit_Clear();
+// Shuts down MeshKit and cleans up all entries.
 void MeshKit_Shutdown();
 
+// Spawns a world mesh piece and collision volumes from desc, returning its ID.
 uint32_t MeshKit_Spawn(const MeshKitDesc &desc);
+// Destroys the MeshKit entry matching meshKitId, returning true if found.
 bool     MeshKit_Destroy(uint32_t meshKitId);
+// Enables or disables the world piece and physics bodies for meshKitId.
 bool     MeshKit_SetActive(uint32_t meshKitId, bool active);
 
+// Updates MeshKit entries for the current frame.
 void MeshKit_Update(float dt);
+// Draws wireframe debug shapes for active MeshKit collision volumes.
 void MeshKit_DrawDebug(Color overrideColor = { 0, 0, 0, 0 });
 
+// Returns the number of active MeshKit entries.
 size_t MeshKit_Count();
 
 #endif

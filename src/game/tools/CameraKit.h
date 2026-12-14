@@ -53,11 +53,17 @@ struct CameraKitState {
     Camera3D      rlCam{};
 };
 
+// Initializes camera state and initial transform from a camera descriptor.
 void CameraKit_Init(CameraKitState &state, const CameraKitDesc &desc);
+// Sets the active camera mode in the camera descriptor.
 void CameraKit_SetMode(CameraKitState &state, CameraKitMode mode);
+// Sets the world target position for tracking and orbit camera modes.
 void CameraKit_SetTarget(CameraKitState &state, float x, float y, float z);
+// Applies yaw, pitch, and zoom deltas with angle and distance clamping.
 void CameraKit_AddOrbitInput(CameraKitState &state, float dYaw, float dPitch, float dZoom);
+// Moves the free-fly camera position along its local axes over dt.
 void CameraKit_AddFreeMove(CameraKitState &state, float forward, float right, float up, float dt);
+// Updates smoothed camera position and target for the current mode and syncs rlCam.
 void CameraKit_Update(CameraKitState &state, float dt);
 
 #endif
