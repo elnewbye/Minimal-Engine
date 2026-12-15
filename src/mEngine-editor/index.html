@@ -684,6 +684,29 @@
     }
   }
 
+  // #workbench anima grid-template-* (.15s). Si medimos solo al inicio, los splitters y los editores
+  // quedan con el tamaño "a medio camino". Seguimos la animación y re-medimos al terminar.
+  function followTransition() {
+    if (state.drag) return;
+    if (state.followRaf) cancelAnimationFrame(state.followRaf);
+    const t0 = performance.now();
+    const step = () => {
+      positionSplitters();
+      if (performance.now() - t0 < 260) {
+        state.followRaf = requestAnimationFrame(step);
+      } else {
+        state.followRaf = null;
+        notifyEditorsAndViews();
+      }
+    };
+    state.followRaf = requestAnimationFrame(step);
+  }
+  wb.addEventListener('transitionend', (e) => {
+    if (e.target !== wb || state.drag) return;
+    positionSplitters();
+    notifyEditorsAndViews();
+  });
+
   function applyLayoutImmediate() {
     if (state.syncing) return;
     state.syncing = true;
@@ -721,6 +744,7 @@
 
       positionSplitters(wb.getBoundingClientRect());
       notifyEditorsAndViews();
+      followTransition();
     } finally {
       state.syncing = false;
     }
@@ -729,21 +753,9 @@
   function togglePanel(panel, forceState) {
     const nextCollapsed = typeof forceState === 'boolean' ? forceState : !state.collapsed[panel];
 
-    if (panel === 'left' && !state.collapsed.left && nextCollapsed && leftDock) {
-      const w = leftDock.getBoundingClientRect().width;
-      if (w > 90) state.sizes.left = Math.round(w);
-    }
-    if (panel === 'right' && !state.collapsed.right && nextCollapsed && rightDock) {
-      const w = rightDock.getBoundingClientRect().width;
-      if (w > 90) state.sizes.right = Math.round(w);
-    }
-    if (panel === 'bottom') {
-      if (!state.collapsed.bottom && nextCollapsed && bottomDock) {
-        const h = bottomDock.getBoundingClientRect().height;
-        if (h > 50) state.sizes.bottom = Math.round(h);
-      } else if (state.collapsed.bottom && !nextCollapsed && (!state.sizes.bottom || state.sizes.bottom < 120)) {
-        state.sizes.bottom = DEFAULT_BOTTOM_H;
-      }
+    if (panel === 'bottom' && state.collapsed.bottom && !nextCollapsed &&
+        (!state.sizes.bottom || state.sizes.bottom < 120)) {
+      state.sizes.bottom = DEFAULT_BOTTOM_H;
     }
 
     state.collapsed[panel] = nextCollapsed;
@@ -862,6 +874,12 @@
     });
   }).observe(wb);
 
+  // API pública: main.js (Dock) la usa para no mantener un segundo estado de plegado
+  window.WorkbenchLayout = {
+    togglePanel,
+    isCollapsed: (panel) => !!state.collapsed[panel]
+  };
+
   bindCollapseControls();
   applyLayoutImmediate();
 })();
@@ -875,6 +893,20 @@
 
   let topZ = 225;
   let counter = 0;
+
+  // Nodo global para las burbujas de Monaco (hover, autocompletado, parameter hints...).
+  // Vive en <body>, fuera de .float-widget (overflow:hidden + backdrop-filter) y por encima de todos los globos.
+  function getMonacoOverflowNode() {
+    let node = document.getElementById('monaco-overflow-widgets');
+    if (!node) {
+      node = document.createElement('div');
+      node.id = 'monaco-overflow-widgets';
+      node.className = 'monaco-editor vs-dark';
+      node.style.cssText = 'position:fixed;top:0;left:0;width:0;height:0;z-index:100000;overflow:visible;';
+      document.body.appendChild(node);
+    }
+    return node;
+  }
   const accents = ['#F4FB26', '#38bdf8', '#4ade80', '#f472b6', '#fb923c'];
 
   function bringToFront(el) {
@@ -882,24 +914,48 @@
     el.style.zIndex = String(topZ);
   }
 
+  const escAttr = (v) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const baseName = (v) => String(v).split(/[\\/]/).pop();
+
+  // Fuentes reales (main.js): projFilesCache = scripts del proyecto, sysEntriesCache/sysCurrentDir = explorador System.
+  // El valor lleva prefijo para saber con qué API leerlo: "proj:<nombre>" o "sys:<ruta completa>".
   function getSelectableFileEntries() {
-    const entries = [];
-    const seen = new Set();
-    const selectors = [
-      '#proj-file-list [data-path], #proj-file-list button, #proj-file-list a, #proj-file-list .file-item, #proj-file-list > div',
-      '#sys-file-list [data-path], #sys-file-list button, #sys-file-list a, #sys-file-list .file-item, #sys-file-list > div'
-    ];
-    selectors.forEach((sel) => {
-      document.querySelectorAll(sel).forEach((el) => {
-        const raw = (el.getAttribute('data-path') || el.getAttribute('title') || el.textContent || '').trim();
-        const clean = raw.replace(/×$/, '').trim();
-        if (!clean || clean.length > 100 || clean.includes('\n')) return;
-        if (seen.has(clean)) return;
-        seen.add(clean);
-        entries.push({ label: clean, el });
+    const proj = (typeof projFilesCache !== 'undefined' && Array.isArray(projFilesCache)) ? projFilesCache : [];
+    const dir = (typeof sysCurrentDir !== 'undefined') ? sysCurrentDir : null;
+    const sysEntries = (typeof sysEntriesCache !== 'undefined' && Array.isArray(sysEntriesCache)) ? sysEntriesCache : [];
+    const out = { project: [], system: [] };
+
+    proj.forEach((f) => out.project.push({ value: `proj:${f.name}`, label: f.name }));
+
+    if (dir) {
+      const sep = dir.includes('\\') && !dir.includes('/') ? '\\' : '/';
+      sysEntries.filter((e) => !e.is_dir).forEach((e) => {
+        const full = dir.endsWith(sep) ? dir + e.name : dir + sep + e.name;
+        out.system.push({ value: `sys:${full}`, label: e.name });
       });
-    });
-    return entries;
+    }
+    return out;
+  }
+
+  function fileOptionsHtml(selectedValue) {
+    const g = getSelectableFileEntries();
+    const opt = (f) => `<option value="${escAttr(f.value)}" ${f.value === selectedValue ? 'selected' : ''}>${escAttr(f.label)}</option>`;
+    let html = '<option value="">-- Archivo --</option>';
+    if (g.project.length) html += `<optgroup label="Project">${g.project.map(opt).join('')}</optgroup>`;
+    if (g.system.length) html += `<optgroup label="System (carpeta actual)">${g.system.map(opt).join('')}</optgroup>`;
+    return html;
+  }
+
+  async function readFileByValue(value) {
+    if (!value) return null;
+    try {
+      let res = null;
+      if (value.startsWith('proj:')) res = await EngineBridge.readProjectFile(value.slice(5));
+      else if (value.startsWith('sys:')) res = await EngineBridge.fsReadFile(value.slice(4));
+      return (res && res.ok && typeof res.text === 'string') ? res.text : null;
+    } catch (_) {
+      return null;
+    }
   }
 
   function createFloatingWidget({ kind = 'monaco', title, content, language = 'lua', filePath = '', x, y, width, height, color, minimized = false } = {}) {
@@ -966,8 +1022,14 @@
         ? window.LANGUAGE_OPTIONS
         : ['lua', 'cpp', 'c', 'ini', 'json', 'python', 'javascript', 'plaintext'];
 
-      const fileEntries = getSelectableFileEntries();
-      const initialFile = filePath || (fileEntries[0] ? fileEntries[0].label : '');
+      const resolveFileValue = (fp) => {
+        if (!fp) return '';
+        if (/^(proj|sys):/.test(fp)) return fp;
+        const known = (typeof projFilesCache !== 'undefined' && Array.isArray(projFilesCache)) ? projFilesCache : [];
+        return known.some((f) => f.name === fp) ? `proj:${fp}` : `sys:${fp}`;
+      };
+      const initialValue = resolveFileValue(filePath);
+      const initialFile = initialValue ? initialValue.replace(/^(proj|sys):/, '') : '';
       const detectedLang = initialFile && typeof languageForFile === 'function'
         ? languageForFile(initialFile)
         : language;
@@ -975,10 +1037,7 @@
       const bar = document.createElement('div');
       bar.className = 'float-mini-bar';
       bar.innerHTML = `
-        <select data-m="file" title="Archivos del proyecto">
-          <option value="">-- Archivo --</option>
-          ${fileEntries.map(f => `<option value="${f.label}" ${f.label === initialFile ? 'selected' : ''}>${f.label}</option>`).join('')}
-        </select>
+        <select data-m="file" title="Archivos del proyecto">${fileOptionsHtml(initialValue)}</select>
         <select data-m="lang" title="Lenguaje">${langs.map(l => `<option value="${l}" ${l === detectedLang ? 'selected' : ''}>${l}</option>`).join('')}</select>
         <button type="button" data-m="wrap" class="active" title="Word Wrap">Wrap</button>
         <button type="button" data-m="minimap" title="Minimap">Map</button>
@@ -1009,9 +1068,12 @@
             wordWrap,
             minimap: { enabled: minimapOn },
             fontSize,
-            automaticLayout: false
+            automaticLayout: false,
+            fixedOverflowWidgets: true,
+            overflowWidgetsDomNode: getMonacoOverflowNode()
           });
           refreshInnerView();
+          if (initialValue) loadFileIntoFloatingMonaco(initialValue);
         }).catch(() => {
           box.innerHTML = `<textarea class="float-widget-textarea">${starterCode}</textarea>`;
         });
@@ -1023,49 +1085,32 @@
       const langSelect = bar.querySelector('[data-m="lang"]');
 
       const refreshFileOptions = () => {
-        const fresh = getSelectableFileEntries();
-        const currentVal = fileSelect.value;
-        fileSelect.innerHTML =
-          `<option value="">-- Archivo --</option>` +
-          fresh.map(f => `<option value="${f.label}" ${f.label === currentVal ? 'selected' : ''}>${f.label}</option>`).join('');
+        fileSelect.innerHTML = fileOptionsHtml(fileSelect.value);
       };
 
-      async function loadFileIntoFloatingMonaco(chosen) {
-        if (!chosen) return;
-        titleInput.value = chosen.split('/').pop();
-        if (typeof languageForFile === 'function') {
-          const nextLang = languageForFile(chosen);
-          langSelect.value = nextLang;
-          if (monacoInstance && typeof monaco !== 'undefined') {
-            monaco.editor.setModelLanguage(monacoInstance.getModel(), nextLang);
-          }
+      let loadToken = 0;
+      async function loadFileIntoFloatingMonaco(value) {
+        if (!value) return;
+        const token = ++loadToken;
+        const name = baseName(value.replace(/^(proj|sys):/, ''));
+
+        const text = await readFileByValue(value);
+        if (token !== loadToken || !widget.isConnected) return; // el usuario eligió otro archivo mientras cargaba
+
+        if (text === null) {
+          if (typeof showToast === 'function') showToast('Script', `No se pudo abrir "${name}".`);
+          return;
         }
 
-        let loadedText = null;
-
-        if (window.Bridge && typeof Bridge.readFile === 'function') {
-          try { loadedText = await Bridge.readFile(chosen); } catch (_) {}
-        } else if (window.Bridge && typeof Bridge.openFile === 'function') {
-          try { loadedText = await Bridge.openFile(chosen); } catch (_) {}
-        }
-
-        if (loadedText === null) {
-          const cleanPath = chosen.replace(/^\.?\//, '');
-          for (const candidate of [`./${cleanPath}`, `/${cleanPath}`]) {
-            try {
-              const res = await fetch(candidate);
-              if (res.ok) {
-                loadedText = await res.text();
-                break;
-              }
-            } catch (_) {}
-          }
-        }
-
-        if (typeof loadedText === 'string' && monacoInstance) {
-          monacoInstance.setValue(loadedText);
-        } else if (monacoInstance && !monacoInstance.getValue().trim()) {
-          monacoInstance.setValue(`-- ${chosen}\n`);
+        titleInput.value = name;
+        const nextLang = typeof languageForFile === 'function' ? languageForFile(name) : 'plaintext';
+        langSelect.value = nextLang;
+        if (monacoInstance && typeof monaco !== 'undefined') {
+          monacoInstance.setValue(text);
+          monaco.editor.setModelLanguage(monacoInstance.getModel(), nextLang);
+        } else {
+          const ta = box.querySelector('textarea');
+          if (ta) ta.value = text;
         }
       }
 

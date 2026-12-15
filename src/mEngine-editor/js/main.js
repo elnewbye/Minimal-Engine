@@ -24,25 +24,21 @@ const Dock = (() => {
 
   function showBottom(name) {
     bottom = name;
-    const wb = document.getElementById('workbench');
-    if (wb.classList.contains('bottom-collapsed')) toggleBottom(false);
+    if (WorkbenchLayout.isCollapsed('bottom')) toggleBottom(false);
     document.querySelectorAll('[data-bottom]').forEach(b => b.classList.toggle('active', b.dataset.bottom === name));
     document.querySelectorAll('#dock-bottom > .pane').forEach(p => p.classList.toggle('active', p.id === `bpane-${name}`));
     TerminalDrawer.onShown(name);
   }
 
+  // El plegado vive en WorkbenchLayout (index.html): un único estado para clase CSS, filas del grid y splitters.
   function toggleBottom(collapse) {
-    const wb = document.getElementById('workbench');
-    const c = (collapse === undefined) ? !wb.classList.contains('bottom-collapsed') : collapse;
-    wb.classList.toggle('bottom-collapsed', c);
-    document.getElementById('btn-bottom-collapse').textContent = c ? '▴' : '▾';
-    setTimeout(() => { SceneView.resize(); TerminalDrawer.fit(); }, 60);
+    WorkbenchLayout.togglePanel('bottom', collapse);
   }
 
   function bind() {
     document.querySelectorAll('[data-center]').forEach(b => b.addEventListener('click', () => showCenter(b.dataset.center)));
     document.querySelectorAll('[data-bottom]').forEach(b => b.addEventListener('click', () => showBottom(b.dataset.bottom)));
-    document.getElementById('btn-bottom-collapse').addEventListener('click', () => toggleBottom());
+    // el botón #btn-bottom-collapse ya lo gestiona WorkbenchLayout
   }
 
   return { bind, showCenter, showBottom, toggleBottom, get center() { return center; } };
