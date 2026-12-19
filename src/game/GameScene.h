@@ -3,29 +3,29 @@
 
 #include <raylib.h>
 
-// Contrato entre el host (Game.cpp, generico) y un "juego/escena" concreto.
-// Game.cpp ocupa ventana, input, audio, display, scripting, HUD y el loop de tiempo fijo.
-// La escena ocupa TODO lo del mundo: fisica, kits, nivel, jugador, camara, dibujo 3D.
+// Contract between the host (Game.cpp, generic) and a concrete game/scene.
+// Game.cpp handles window, input, audio, display, scripting, HUD, and the fixed-timestep loop.
+// The scene handles everything in the world: physics, kits, level, player, camera, and 3D rendering.
 //
-// Orden de llamadas:
+// Call order:
 //   Game_Init:     onLoad -> Script_Init -> onStart
-//   Game_Frame:    Input_Update -> (atajos del motor) -> onFrame(dt) -> Script_OnUpdate
+//   Game_Frame:    Input_Update -> (engine hotkeys) -> onFrame(dt) -> Script_OnUpdate
 //                  -> onFixedUpdate(tick) x N (100 Hz) -> onLateUpdate(dt) -> Display_Frame(camera)
-//                     (dentro del render 3D: DrawKit_BeginFrame -> onRender3D -> DrawKit_EndFrame;
-//                      despues del 3D y antes del HUD del motor: onRender2D)
+//                     (inside 3D render: DrawKit_BeginFrame -> onRender3D(cam) -> DrawKit_EndFrame;
+//                      after 3D and before engine HUD: onRender2D)
 //   Game_Shutdown: onShutdown -> Script/Hud/Display/Audio
-// Cualquier callback puede ser nullptr, excepto getCamera.
+// Any callback can be nullptr, except getCamera.
 struct Scene {
-    const char *name                   = "scene";
-    bool  (*onLoad)()                  = nullptr;  // assets, fisica, nivel (antes de Script_Init)
-    bool  (*onStart)()                 = nullptr;  // crear el mundo: entidades, jugador, camara
-    void  (*onShutdown)()              = nullptr;  // liberar lo de la escena
-    void  (*onFrame)(float dt)         = nullptr;  // una vez por frame: input de juego, camara
-    void  (*onFixedUpdate)(float tick) = nullptr;  // paso fijo: fisica y simulacion
-    void  (*onLateUpdate)(float dt)    = nullptr;  // tras los pasos fijos, antes de dibujar (camara)
-    void  (*onRender3D)()              = nullptr;  // dibujo 3D (ya dentro de DrawKit_BeginFrame)
-    void  (*onRender2D)()              = nullptr;  // HUD / dibujo 2D de la escena
-    const Camera &(*getCamera)()       = nullptr;  // camara con la que se renderiza
+    const char *name                        = "scene";
+    bool  (*onLoad)()                       = nullptr;  // assets, physics, level (before Script_Init)
+    bool  (*onStart)()                      = nullptr;  // create the world: entities, player, camera
+    void  (*onShutdown)()                   = nullptr;  // release scene resources
+    void  (*onFrame)(float dt)              = nullptr;  // once per frame: game input, camera
+    void  (*onFixedUpdate)(float tick)      = nullptr;  // fixed step: physics and simulation
+    void  (*onLateUpdate)(float dt)         = nullptr;  // after fixed steps, before drawing (camera)
+    void  (*onRender3D)(const Camera &cam)  = nullptr;  // 3D draw (current pass camera: player or light)
+    void  (*onRender2D)()                   = nullptr;  // scene HUD / 2D draw
+    const Camera &(*getCamera)()            = nullptr;  // camera used for rendering
 };
 
 // Selects and returns the active scene defined in GameSceneSelect.cpp.

@@ -11,6 +11,9 @@ void            SbPlayer_Update();         // input -> mirada/movimiento -> cama
 void            SbPlayer_ClearJump();      // consumir el salto encolado (tras ActorKit_UpdateAll)
 void            SbPlayer_Reset();          // olvidar ids (al apagar)
 
+void            SbPlayer_SetCanJump(bool canJump);
+bool            SbPlayer_CanJump();
+
 const Camera   &SbPlayer_Camera();
 Vector3         SbPlayer_Forward();        // Yaw = 0 mira hacia -Z, +Yaw gira a la derecha (+X)
 uint32_t        SbPlayer_BodyId();

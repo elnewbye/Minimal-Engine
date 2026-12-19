@@ -31,9 +31,14 @@ uint32_t PropDevKit_GetSelectedPropId();
 void     PropDevKit_SelectProp(uint32_t propId);
 
 // Spawns a prop of the given shape at pos with optional light emission and selects it.
-uint32_t PropDevKit_SpawnShape(PhysBodyKind kind, Vector3 pos, bool emitsLight = false);
-// Toggles the light state on the selected prop and synchronizes lights.
+// emitsLight props are small; pinned props spawn static (they do not fall).
+uint32_t PropDevKit_SpawnShape(PhysBodyKind kind, Vector3 pos, bool emitsLight = false, bool pinned = false);
+// Toggles the selected prop between static (pinned in place) and dynamic.
+bool     PropDevKit_TogglePinSelected();
+// Toggles the point light state on the selected prop and synchronizes lights.
 bool     PropDevKit_ToggleSelectedLight();
+// Toggles a focused spotlight on the selected prop and synchronizes lights.
+bool     PropDevKit_ToggleSelectedSpot();
 // Scales the selected prop's dimensions by factor while preserving transform and light state.
 bool     PropDevKit_ScaleSelected(float factor);
 // Adds deltaDeg (in degrees) to the selected prop's rotation.

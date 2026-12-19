@@ -16,6 +16,9 @@ const Level = (() => {
   let path = 'bldgs/leveltest.txt';
   let dirty = false;
   let source = 'demo'; // 'demo' | 'file'
+  // Líneas "@..." del archivo (@gravity, @seed, @light...). El editor no las edita, pero las conserva al guardar
+  // para no borrar las luces y ajustes de mundo del nivel.
+  let directives = [];
   const subs = new Set();
 
   function on(fn) { subs.add(fn); }
@@ -35,6 +38,10 @@ const Level = (() => {
     if (!str) return [0, 0, 0];
     const parts = String(str).split(',').map(s => s.trim());
     return [num(parts[0], 0), num(parts[1], 0), num(parts[2], 0)];
+  }
+
+  function extractDirectives(text) {
+    return String(text).split(/\r?\n/).map(l => l.trim()).filter(l => l.startsWith('@'));
   }
 
   function parse(text) {
@@ -68,7 +75,8 @@ const Level = (() => {
   const fmt = (v) => String(+Number(v).toFixed(3));
 
   function serialize() {
-    return objects.map(o => [
+    const head = directives.length ? directives.join('\n') + '\n\n' : '';
+    return head + objects.map(o => [
       o.type || 'box',
       ...(o.pos || [0, 0, 0]).map(fmt),
       ...(o.size || [1, 1, 1]).map(fmt),
@@ -99,6 +107,7 @@ const Level = (() => {
     if (res && res.ok) {
       path = targetPath;
       objects = parse(res.text);
+      directives = extractDirectives(res.text);
       source = 'file';
       selected = -1;
       dirty = false;
@@ -110,6 +119,7 @@ const Level = (() => {
 
   function loadDemo() {
     objects = demo();
+    directives = [];
     source = 'demo';
     selected = -1;
     dirty = false;
@@ -204,6 +214,7 @@ const Level = (() => {
     get path() { return path; },
     set path(v) { path = v; },
     get dirty() { return dirty; },
-    get source() { return source; }
+    get source() { return source; },
+    get directives() { return directives; }
   };
 })();

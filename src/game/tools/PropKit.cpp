@@ -1,6 +1,7 @@
 #include "PropKit.h"
 #include "DrawKit.h"
 #include "LightKit.h"
+#include "Display.h"
 #include <raymath.h>
 #include <algorithm>
 #include <cmath>
@@ -375,20 +376,26 @@ void PropKit_Update(float dt) {
 
 // Renders active props along with optional hitboxes, selection outlines, and light gizmos.
 void PropKit_Draw(uint32_t heldBodyId, uint32_t selectedPropId, bool drawHitboxes) {
+    const bool shadowPass = Display_IsShadowPass();
     for (const auto &p : g_props) {
         if (!p.active) continue;
+        // Sensor props (e.g. flashlight anchor) must not block shadow maps.
+        if (shadowPass && p.desc.isSensor) continue;
+
         bool isHeld = (heldBodyId != 0 && p.bodyId == heldBodyId);
         bool isSelected = (selectedPropId != 0 && p.id == selectedPropId);
 
         DrawPropGeometry(p, isHeld, isSelected);
 
-        if (drawHitboxes || isSelected) {
-            DrawPropHitbox(p, isSelected);
-        }
+        if (!shadowPass) {
+            if (drawHitboxes || isSelected) {
+                DrawPropHitbox(p, isSelected);
+            }
 
-        if (p.desc.emitsLight && p.desc.lightEnabled) {
-            Vector3 lpos = ComputeWorldLightPos(p);
-            DrawSphereWires(lpos, 0.14f, 8, 8, p.desc.lightColor);
+            if (p.desc.emitsLight && p.desc.lightEnabled) {
+                Vector3 lpos = ComputeWorldLightPos(p);
+                DrawSphereWires(lpos, 0.14f, 8, 8, p.desc.lightColor);
+            }
         }
     }
 }

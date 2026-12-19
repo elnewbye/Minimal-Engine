@@ -1,9 +1,6 @@
 cube|0|-0.5|0|40|1|40|#8DA2B5|floor|0|0||0,0,0|-|cube_0
-cube|0|2|-12|14|4|1|#E01B24|wall_north|0|0||0,0,0|-|cube_1
+cube|0|2|-12|14|4|1|#FFFFFF|wall_north|0|0||0,0,0|-|cube_1
 cube|8|1.5|-6|1|3|10|#8DA2B5|wall_east|0|0||0,0,0|-|cube_2
 cube|-4|0.75|-3|1.5|1.5|1.5|#8DA2B5|crate_01|0|0||0,0,0|-|cube_3
 cube|-2.4|0.5|-2|1|1|1|#8DA2B5|crate_02|0|0||0,0,0|-|cube_4
 cube|4|2|4|1.4|4|1.4|#8DA2B5|pillar|0|0||0,0,0|-|cube_5
-spawn|0|1|10|1|2|1|#8DA2B5|player_spawn|0|0||0,0,0|-|spawn_6
-light|0|8|7.5|0.5|0.5|0.5|#8DA2B5|lamp_main|0|0||0,0,0|-|light_7
-trigger|0|1|-6|6|2|6|#8DA2B5|ambush_zone|0|0||0,0,0|-|trigger_8

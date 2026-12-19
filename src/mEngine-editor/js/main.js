@@ -184,17 +184,20 @@ async function resolveDefaultSysDir() {
   return '';
 }
 
+async function ensureSysEditor() {
+  await ensureMonacoLoaded();
+  if (sysMonacoEditor) return sysMonacoEditor;
+  const toolbarEl = document.getElementById('sys-editor-toolbar');
+  toolbarEl.style.display = 'flex';
+  sysToolbar = buildEditorToolbar(toolbarEl, () => sysMonacoEditor);
+  sysMonacoEditor = monaco.editor.create(document.getElementById('sys-monaco-container'), {
+    value: '', language: 'cpp', automaticLayout: true, ...sysToolbar.initialOptions()
+  });
+  return sysMonacoEditor;
+}
+
 async function openSysPanel() {
-  ensureMonacoLoaded().then(() => {
-    if (!sysMonacoEditor) {
-      const toolbarEl = document.getElementById('sys-editor-toolbar');
-      toolbarEl.style.display = 'flex';
-      sysToolbar = buildEditorToolbar(toolbarEl, () => sysMonacoEditor);
-      sysMonacoEditor = monaco.editor.create(document.getElementById('sys-monaco-container'), {
-        value: '', language: 'cpp', automaticLayout: true, ...sysToolbar.initialOptions()
-      });
-    }
-  }).catch(err => console.error(err));
+  ensureSysEditor().catch(err => console.error(err));
 
   const targetDir = sysCurrentDir || await resolveDefaultSysDir();
   await sysListDir(targetDir);
@@ -239,7 +242,7 @@ function renderSysFileList() {
 }
 
 async function sysOpenFile(path) {
-  await ensureMonacoLoaded();
+  try { await ensureSysEditor(); } catch (err) { console.error(err); return; }
   const res = await EngineBridge.fsReadFile(path);
   if (!res || !res.ok) return;
   sysCurrentFile = path;
@@ -264,6 +267,52 @@ async function sysSaveCurrentFile() {
   setTimeout(() => msg.classList.remove('show'), 1800);
 }
 
+function sysJoin(dir, name) {
+  const sep = dir.includes('\\') && !dir.includes('/') ? '\\' : '/';
+  return dir.endsWith(sep) ? dir + name : dir + sep + name;
+}
+
+// Pide un nombre simple (sin rutas) para crear dentro de la carpeta actual del explorador System
+function sysAskName(message) {
+  if (!sysCurrentDir) { showToast('System', 'Abre primero una carpeta en el explorador.'); return null; }
+  const raw = prompt(message);
+  if (raw === null) return null;
+  const name = raw.trim();
+  if (!name) return null;
+  if (/[\\/]/.test(name) || name === '.' || name === '..') {
+    showToast('System', 'Escribe solo el nombre, sin rutas (ej. main.cpp).');
+    return null;
+  }
+  if (sysEntriesCache.some(e => e.name === name)) {
+    showToast('System', `"${name}" ya existe en esta carpeta.`);
+    return null;
+  }
+  return name;
+}
+
+async function sysCreateFile() {
+  const name = sysAskName('Nombre del archivo nuevo (ej. enemy.lua, shader.fs):');
+  if (!name) return;
+  const res = await EngineBridge.fsCreateFile(sysCurrentDir, name);
+  if (!res || !res.ok) {
+    showToast('System', `No se pudo crear "${name}"${res && res.error ? ': ' + res.error : ''}.`);
+    return;
+  }
+  await sysListDir(sysCurrentDir);
+  await sysOpenFile(sysJoin(sysCurrentDir, name));
+}
+
+async function sysCreateFolder() {
+  const name = sysAskName('Nombre de la carpeta nueva:');
+  if (!name) return;
+  const res = await EngineBridge.fsCreateFolder(sysCurrentDir, name);
+  if (!res || !res.ok) {
+    showToast('System', `No se pudo crear la carpeta "${name}"${res && res.error ? ': ' + res.error : ''}.`);
+    return;
+  }
+  await sysListDir(sysCurrentDir);
+}
+
 // ─────────────── HOT-RELOAD (F9), RUN & ATAJOS GLOBALES ───────────────
 
 function triggerHotReload() {
@@ -272,6 +321,10 @@ function triggerHotReload() {
 }
 
 document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'n' && Dock.center === 'system') {
+    e.preventDefault();
+    sysCreateFile();
+  }
   if (e.key === 'F9') {
     e.preventDefault();
     triggerHotReload();
@@ -325,6 +378,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (res && res.ok) { await refreshProjectFiles(); openProjectFile(name); }
   });
   document.getElementById('btn-sys-save').addEventListener('click', sysSaveCurrentFile);
+  document.getElementById('btn-sys-new-file').addEventListener('click', sysCreateFile);
+  document.getElementById('btn-sys-new-folder').addEventListener('click', sysCreateFolder);
   document.getElementById('btn-sys-up').addEventListener('click', () => { if (sysParentDir) sysListDir(sysParentDir); });
   document.getElementById('btn-sys-home').addEventListener('click', async () => {
     const dir = await resolveDefaultSysDir();

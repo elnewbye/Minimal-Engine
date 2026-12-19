@@ -6,7 +6,8 @@
 
 enum class LightKitType {
     Point = 0,
-    Directional
+    Directional,
+    Spot
 };
 
 struct LightKitDesc {
@@ -15,6 +16,7 @@ struct LightKitDesc {
     Vector3      target   = { 0.0f, 0.0f, 0.0f };
     Color        color    = WHITE;
     bool         enabled  = true;
+    bool         castShadow = true;   // entra en el presupuesto de sombras de Display (atlas)
 };
 
 // Initializes the light slot table and resets light IDs.
@@ -39,6 +41,10 @@ void     LightKit_SetColor(uint32_t lightId, Color color);
 void     LightKit_SetEnabled(uint32_t lightId, bool enabled);
 // Returns whether the specified light is currently enabled.
 bool     LightKit_IsEnabled(uint32_t lightId);
+// Enables or disables shadow casting for the specified light.
+void     LightKit_SetCastShadow(uint32_t lightId, bool cast);
+// Returns whether the specified light casts shadows.
+bool     LightKit_IsCastingShadow(uint32_t lightId);
 
 // Synchronizes all active lights with the display system.
 void     LightKit_SyncAll();

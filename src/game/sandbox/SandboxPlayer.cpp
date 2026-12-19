@@ -12,6 +12,7 @@ static float    s_camPitch     = -0.15f;
 static uint32_t s_playerId     = 0;
 static uint32_t s_playerBodyId = 0;
 static bool     s_jumpQueued   = false;
+static bool     s_canJump      = false; // Inicia desactivado; se activa con F3 en SandboxScene
 
 // Estado de transporte encima de un cilindro acostado
 static uint32_t s_rideCylBodyId    = 0;
@@ -19,6 +20,15 @@ static Vector3  s_rideBaseOffset   = { 0.0f, 0.0f, 0.0f };
 static float    s_rideJumpOffsetY  = 0.0f;
 static float    s_rideJumpVelY     = 0.0f;
 static float    s_rideAccel        = 0.0f;
+
+void SbPlayer_SetCanJump(bool canJump) {
+    s_canJump = canJump;
+    if (!s_canJump) {
+        s_jumpQueued = false;
+    }
+}
+
+bool SbPlayer_CanJump() { return s_canJump; }
 
 const Camera &SbPlayer_Camera()         { return s_camera; }
 uint32_t      SbPlayer_BodyId()         { return s_playerBodyId; }
@@ -227,8 +237,8 @@ void SbPlayer_Spawn() {
     pDesc.pos        = { spawnPos.x, spawnPos.y, spawnPos.z };
     pDesc.yaw        = s_camYaw;
     pDesc.pitch      = s_camPitch;
-    pDesc.moveSpeed  = 9.0f;
-    pDesc.boostMult  = 1.75f;
+    pDesc.moveSpeed  = 4.2f;
+    pDesc.boostMult  = 1.25f;
     pDesc.turnSpeed  = 2.6f;
     pDesc.jumpSpeed  = 7.5f;
     pDesc.drawSize   = { radius * 2.0f, height, radius * 2.0f };
@@ -246,8 +256,6 @@ void SbPlayer_Update() {
 
     float dt = fminf(GetFrameTime(), 0.1f);
 
-    // Mouse (solo con el cursor capturado) + stick derecho / flechas.
-    // look.x: derecha (+) -> gira a la derecha; look.y: abajo (+) -> mira abajo.
     Vector2 look = InputKit_Look(dt, IsCursorHidden());
     s_camYaw   += look.x;
     s_camPitch -= look.y;
@@ -270,14 +278,12 @@ void SbPlayer_Update() {
             baseJumpSpeed = st->desc.jumpSpeed;
         }
 
-        // Extra de fuerza al saltar estando sobre el cilindro
         const float rideJumpBoostMult = 1.55f;
         float rideJumpVel = baseJumpSpeed * rideJumpBoostMult;
 
-        if (Input_Pressed(Act::Jump) && s_rideJumpOffsetY <= 0.001f && s_rideJumpVelY <= 0.001f) {
+        if (s_canJump && Input_Pressed(Act::Jump) && s_rideJumpOffsetY <= 0.001f && s_rideJumpVelY <= 0.001f) {
             s_rideJumpVelY = rideJumpVel;
 
-            // Asegura cuerpo activo y aplica impulso hacia arriba al cilindro
             PhysicsKit_SetActive(s_rideCylBodyId, true);
 
             PhysBodyDesc cylDesc{};
@@ -321,7 +327,6 @@ void SbPlayer_Update() {
             wishDir.x /= wishLen;
             wishDir.z /= wishLen;
 
-            // Aceleración lenta manteniendo la fuerza máxima (baseForceMag = 155.0f)
             const float accelRate = 0.55f;
             const float maxAccel  = boost ? 1.35f : 1.0f;
             s_rideAccel = std::min(maxAccel, s_rideAccel + accelRate * dt);
@@ -335,7 +340,6 @@ void SbPlayer_Update() {
                 wishDir.z * forceMag
             });
         } else {
-            // Pierde aceleración suavemente al soltar el movimiento
             const float decelRate = 1.4f;
             s_rideAccel = std::max(0.0f, s_rideAccel - decelRate * dt);
         }
@@ -395,7 +399,7 @@ void SbPlayer_Update() {
         }
     }
 
-    if (Input_Pressed(Act::Jump)) {
+    if (s_canJump && Input_Pressed(Act::Jump)) {
         s_jumpQueued = true;
     }
 
@@ -433,4 +437,5 @@ void SbPlayer_Reset() {
     s_playerId     = 0;
     s_playerBodyId = 0;
     s_jumpQueued   = false;
+    s_canJump      = false;
 }

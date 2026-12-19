@@ -6,8 +6,8 @@
 extern fc::MemoryArena g_PersistentArena;
 extern fc::MemoryArena g_FrameArena;
 
-// Orquestador: crea los módulos en orden, corre un frame (input -> nave -> físicas ->
-// combate -> cámara -> pantalla) y los apaga. Minimal.cpp solo llama a estas tres.
+// Orchestrator: creates modules in order, runs one frame (input -> ship -> physics ->
+// combat -> camera -> display) and shuts them down. Minimal.cpp only calls these three.
 // Initializes all game subsystems in order and returns true on success.
 bool Game_Init();
 // Advances a single simulation and rendering frame across all subsystems.

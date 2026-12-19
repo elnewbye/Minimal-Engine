@@ -1,6 +1,7 @@
 #include "LightKit.h"
 #include "Display.h"
 #include "rlights.h"
+#include <algorithm>
 #include <vector>
 
 namespace {
@@ -14,6 +15,7 @@ struct LightSlot {
     Vector3      target   = { 0.0f, 0.0f, 0.0f };
     Color        color    = WHITE;
     bool         enabled  = true;
+    bool         castShadow = true;
 };
 
 static std::vector<LightSlot> s_lights;
@@ -21,7 +23,12 @@ static uint32_t               s_nextId = 1;
 
 // Converts a LightKitType enum value into the corresponding hardware light type constant.
 static int ToHwLightType(LightKitType type) {
-    return (type == LightKitType::Directional) ? LIGHT_DIRECTIONAL : LIGHT_POINT;
+    switch (type) {
+        case LightKitType::Directional: return LIGHT_DIRECTIONAL; // 0
+        case LightKitType::Spot:        return 2;                 // Spotlight
+        case LightKitType::Point:
+        default:                        return LIGHT_POINT;       // 1
+    }
 }
 
 // Finds an active light slot by ID, or returns nullptr if not found.
@@ -73,6 +80,11 @@ void LightKit_Clear() {
 
 // Allocates a hardware light slot, creates a light from desc, and returns its ID (or 0 on failure).
 uint32_t LightKit_Create(const LightKitDesc &desc) {
+    // Descarta las luces destruidas para que la tabla no crezca con cada recarga de nivel (los IDs no se reutilizan).
+    s_lights.erase(std::remove_if(s_lights.begin(), s_lights.end(),
+                                  [](const LightSlot &l) { return !l.active; }),
+                   s_lights.end());
+
     int hwIdx = AllocateHwIndex();
     if (hwIdx < 0) return 0;
 
@@ -85,8 +97,10 @@ uint32_t LightKit_Create(const LightKitDesc &desc) {
     slot.target   = desc.target;
     slot.color    = desc.color;
     slot.enabled  = desc.enabled;
+    slot.castShadow = desc.castShadow;
 
     s_lights.push_back(slot);
+    Display_SetLightCastShadow(slot.hwIndex, slot.castShadow);
     Display_SyncLight(slot.hwIndex, ToHwLightType(slot.type), slot.position, slot.target, slot.color, slot.enabled);
     return slot.id;
 }
@@ -135,10 +149,25 @@ bool LightKit_IsEnabled(uint32_t lightId) {
     return l ? l->enabled : false;
 }
 
+// Enables or disables shadow casting for the specified light.
+void LightKit_SetCastShadow(uint32_t lightId, bool cast) {
+    LightSlot *l = FindById(lightId);
+    if (!l) return;
+    l->castShadow = cast;
+    if (l->hwIndex >= 0) Display_SetLightCastShadow(l->hwIndex, cast);
+}
+
+// Returns whether the specified light casts shadows.
+bool LightKit_IsCastingShadow(uint32_t lightId) {
+    const LightSlot *l = FindById(lightId);
+    return l ? l->castShadow : false;
+}
+
 // Pushes all active light states to the display renderer.
 void LightKit_SyncAll() {
     for (const LightSlot &l : s_lights) {
         if (l.active && l.hwIndex >= 0) {
+            Display_SetLightCastShadow(l.hwIndex, l.castShadow);
             Display_SyncLight(l.hwIndex, ToHwLightType(l.type), l.position, l.target, l.color, l.enabled);
         }
     }

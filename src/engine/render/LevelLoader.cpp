@@ -3,6 +3,7 @@
 #include "../../game/tools/MeshKit.h"
 #include "../../game/tools/PhysicsKit.h"
 #include "../../game/tools/DrawKit.h"
+#include "../../game/tools/LightKit.h"
 #include "Game.h"
 #include "rlgl.h"
 #include <raymath.h>
@@ -44,11 +45,27 @@ struct MtlMaterialInfo {
     std::string diffuseMapPath;
 };
 
-struct SavedLightEntry {
-    Vector3 pos{ 0.0f, 5.0f, 0.0f };
-    Color   color{ 255, 255, 255, 255 };
-    float   intensity = 1.0f;
-};
+// Lights attached to props saved with surfaceTag "prop_light" or "prop_spot" (same values as PropDevKitConfig defaults).
+const Color   kPropLightColor  = { 255, 225, 150, 255 };
+const Vector3 kPropLightOffset = { 0.0f, 0.8f, 0.0f };
+static const char *kPropLightTag = "prop_light";
+static const char *kPropSpotTag  = "prop_spot";
+
+// Computes a forward target point for a spotlight based on position and Euler rotation in degrees.
+Vector3 ComputeSpotTarget(Vector3 pos, Vector3 rotDeg) {
+    Quaternion q = QuaternionFromEuler(rotDeg.x * DEG2RAD, rotDeg.y * DEG2RAD, rotDeg.z * DEG2RAD);
+    Vector3 fwd = Vector3RotateByQuaternion({ 0.0f, 0.0f, -1.0f }, q);
+    return Vector3Add(pos, Vector3Scale(fwd, 10.0f));
+}
+
+// Scales an RGB color by intensity, clamping each channel to 255.
+Color ScaleLightColor(Color c, float intensity) {
+    float k = std::max(0.0f, intensity);
+    auto ch = [k](unsigned char v) {
+        return static_cast<unsigned char>(std::min(255.0f, static_cast<float>(v) * k));
+    };
+    return Color{ ch(c.r), ch(c.g), ch(c.b), 255 };
+}
 
 std::vector<CachedModelEntry> s_modelEntries;
 std::unordered_map<std::string, int> s_modelPathToIndex;
@@ -57,7 +74,6 @@ std::vector<CachedTextureEntry> s_textureEntries;
 std::unordered_map<std::string, int> s_texturePathToIndex;
 
 std::vector<std::string> s_meshKitMaterialNames;
-std::vector<SavedLightEntry> s_savedLights;
 
 // Trims whitespace and quotes, returning an empty string for none or null placeholders.
 std::string NormalizeTexturePath(const std::string &raw) {
@@ -786,6 +802,7 @@ void LevelLoader::RegisterPhysicsBodies() {
 
 // Updates dynamic entity transforms from their simulated physics body transforms.
 void LevelLoader::SyncPhysics() {
+    bool lightMoved = false;
     for (LevelEntity &ent : dynamicObjects) {
         if (ent.physBodyId == 0 || ent.mass <= 0.0f) continue;
         PhysVec3 pos{};
@@ -793,7 +810,73 @@ void LevelLoader::SyncPhysics() {
         if (PhysicsKit_GetTransform(ent.physBodyId, pos, rot)) {
             ent.position = { pos.x, pos.y, pos.z };
             ent.rotation = { rot.x, rot.y, rot.z };
+            if (ent.lightId != 0) {
+                Vector3 lPos = Vector3Add(ent.position, kPropLightOffset);
+                LightKit_SetPosition(ent.lightId, lPos);
+                if (ent.surfaceTag == kPropSpotTag) {
+                    LightKit_SetTarget(ent.lightId, ComputeSpotTarget(lPos, ent.rotation));
+                }
+                lightMoved = true;
+            }
         }
+    }
+    if (lightMoved) LightKit_SyncAll();
+}
+
+// Creates LightKit lights for "@light"/"@spot" directives and for entities tagged "prop_light"/"prop_spot".
+void LevelLoader::SpawnLights() {
+    DestroyLights();
+
+    for (LevelLight &l : lights) {
+        LightKitDesc desc{};
+        desc.type     = l.isSpot ? LightKitType::Spot : LightKitType::Point;
+        desc.position = l.position;
+        desc.target   = l.target;
+        desc.color    = ScaleLightColor(l.color, l.intensity);
+        desc.enabled  = true;
+        l.lightId = LightKit_Create(desc);
+        if (l.lightId == 0) {
+            TraceLog(LOG_WARNING, "LevelLoader: no free light slot for %s at (%.1f, %.1f, %.1f)",
+                     l.isSpot ? "@spot" : "@light", l.position.x, l.position.y, l.position.z);
+        }
+    }
+
+    auto spawnPropLights = [](std::vector<LevelEntity> &list) {
+        for (LevelEntity &ent : list) {
+            bool isPoint = (ent.surfaceTag == kPropLightTag);
+            bool isSpot  = (ent.surfaceTag == kPropSpotTag);
+            if (!isPoint && !isSpot) continue;
+
+            LightKitDesc desc{};
+            desc.type     = isSpot ? LightKitType::Spot : LightKitType::Point;
+            desc.position = Vector3Add(ent.position, kPropLightOffset);
+            desc.target   = isSpot ? ComputeSpotTarget(desc.position, ent.rotation) : Vector3{ 0.0f, 0.0f, 0.0f };
+            desc.color    = kPropLightColor;
+            desc.enabled  = true;
+            ent.lightId = LightKit_Create(desc);
+            if (ent.lightId == 0) {
+                TraceLog(LOG_WARNING, "LevelLoader: no free light slot for %s at (%.1f, %.1f, %.1f)",
+                         ent.surfaceTag.c_str(), ent.position.x, ent.position.y, ent.position.z);
+            }
+        }
+    };
+    spawnPropLights(worldObjects);
+    spawnPropLights(dynamicObjects);
+}
+
+// Destroys every LightKit light owned by this level (safe to call repeatedly).
+void LevelLoader::DestroyLights() {
+    for (LevelLight &l : lights) {
+        if (l.lightId != 0) LightKit_Destroy(l.lightId);
+        l.lightId = 0;
+    }
+    for (LevelEntity &ent : worldObjects) {
+        if (ent.lightId != 0) LightKit_Destroy(ent.lightId);
+        ent.lightId = 0;
+    }
+    for (LevelEntity &ent : dynamicObjects) {
+        if (ent.lightId != 0) LightKit_Destroy(ent.lightId);
+        ent.lightId = 0;
     }
 }
 
@@ -837,13 +920,33 @@ bool LevelLoader::Load(const std::string& filename) {
                     std::getline(ss, ly, '|') &&
                     std::getline(ss, lz, '|') &&
                     std::getline(ss, lcol, '|')) {
-                    SavedLightEntry light{};
-                    light.pos = { strtof(lx.c_str(), nullptr), strtof(ly.c_str(), nullptr), strtof(lz.c_str(), nullptr) };
-                    light.color = ParseHexColor(lcol);
+                    LevelLight light{};
+                    light.isSpot   = false;
+                    light.position = { strtof(lx.c_str(), nullptr), strtof(ly.c_str(), nullptr), strtof(lz.c_str(), nullptr) };
+                    light.color    = ParseHexColor(lcol);
                     if (std::getline(ss, lint, '|') && !Trim(lint).empty()) {
                         light.intensity = strtof(lint.c_str(), nullptr);
                     }
-                    s_savedLights.push_back(light);
+                    lights.push_back(light);
+                }
+            } else if (directive == "@spot") {
+                std::string lx, ly, lz, tx, ty, tz, lcol, lint;
+                if (std::getline(ss, lx, '|') &&
+                    std::getline(ss, ly, '|') &&
+                    std::getline(ss, lz, '|') &&
+                    std::getline(ss, tx, '|') &&
+                    std::getline(ss, ty, '|') &&
+                    std::getline(ss, tz, '|') &&
+                    std::getline(ss, lcol, '|')) {
+                    LevelLight light{};
+                    light.isSpot   = true;
+                    light.position = { strtof(lx.c_str(), nullptr), strtof(ly.c_str(), nullptr), strtof(lz.c_str(), nullptr) };
+                    light.target   = { strtof(tx.c_str(), nullptr), strtof(ty.c_str(), nullptr), strtof(tz.c_str(), nullptr) };
+                    light.color    = ParseHexColor(lcol);
+                    if (std::getline(ss, lint, '|') && !Trim(lint).empty()) {
+                        light.intensity = strtof(lint.c_str(), nullptr);
+                    }
+                    lights.push_back(light);
                 }
             }
             continue;
@@ -951,9 +1054,10 @@ bool LevelLoader::Load(const std::string& filename) {
 
     BuildBatchedChunks();
     RegisterPhysicsBodies();
+    SpawnLights();
 
     TraceLog(LOG_INFO, "LevelLoader: %d static (%d GPU chunks) + %d dynamic/sensors/models + %d lights",
-             (int)worldObjects.size(), (int)batchedChunks.size(), (int)dynamicObjects.size(), (int)s_savedLights.size());
+             (int)worldObjects.size(), (int)batchedChunks.size(), (int)dynamicObjects.size(), (int)lights.size());
     return true;
 }
 
@@ -969,11 +1073,17 @@ bool LevelLoader::Save(const std::string& filename) const {
     if (!worldSettings.generatorScript.empty()) {
         out << "@generator | " << worldSettings.generatorScript << "\n";
     }
-    for (const auto& light : s_savedLights) {
+    for (const auto& light : lights) {
         char hexBuf[16];
         snprintf(hexBuf, sizeof(hexBuf), "#%02X%02X%02X", light.color.r, light.color.g, light.color.b);
-        out << "@light | " << light.pos.x << " | " << light.pos.y << " | " << light.pos.z
-            << " | " << hexBuf << " | " << light.intensity << "\n";
+        if (light.isSpot) {
+            out << "@spot | " << light.position.x << " | " << light.position.y << " | " << light.position.z
+                << " | " << light.target.x << " | " << light.target.y << " | " << light.target.z
+                << " | " << hexBuf << " | " << light.intensity << "\n";
+        } else {
+            out << "@light | " << light.position.x << " | " << light.position.y << " | " << light.position.z
+                << " | " << hexBuf << " | " << light.intensity << "\n";
+        }
     }
     out << "\n";
 
@@ -1165,6 +1275,7 @@ void LevelLoader::DrawWithCamera(Shader vectorShader, const Camera& camera) {
 
 // Destroys physics bodies, chunks, entities, caches, and resets world settings.
 void LevelLoader::Unload() {
+    DestroyLights();
     MeshKit_Clear();
     DrawKit_ClearMaterials();
     for (const auto& ent : worldObjects) {
@@ -1182,7 +1293,7 @@ void LevelLoader::Unload() {
     batchedChunks.clear();
     worldObjects.clear();
     dynamicObjects.clear();
-    s_savedLights.clear();
+    lights.clear();
     s_meshKitMaterialNames.clear();
     worldSettings = LevelWorldSettings{};
     ClearModelCache();

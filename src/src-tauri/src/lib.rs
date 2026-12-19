@@ -3,7 +3,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::fs;
 use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use std::thread;
 use tauri::{AppHandle, Emitter, State};
@@ -31,6 +31,42 @@ fn resolve_fs_path(path: &str) -> PathBuf {
         p.to_path_buf()
     } else {
         project_root().join(p)
+    }
+}
+
+// Un nombre "simple": un solo segmento, sin rutas ni "..".
+fn is_plain_name(name: &str) -> bool {
+    !name.trim().is_empty()
+        && name != "."
+        && name != ".."
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !name.contains('\0')
+}
+
+// Ruta relativa al proyecto: permite subcarpetas, pero no escapar con ".." ni rutas absolutas.
+fn is_safe_relative(name: &str) -> bool {
+    !name.trim().is_empty()
+        && !Path::new(name).components().any(|c| {
+            matches!(
+                c,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        })
+}
+
+// Crea el archivo vacío SOLO si no existe (fs::write lo truncaría si ya existía).
+fn create_empty_new(target: &Path) -> Value {
+    match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(target)
+    {
+        Ok(_) => json!({ "ok": true, "path": target.to_string_lossy() }),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            json!({ "ok": false, "error": "El archivo ya existe." })
+        }
+        Err(e) => json!({ "ok": false, "error": e.to_string() }),
     }
 }
 
@@ -129,14 +165,14 @@ async fn save_project_file(name: String, text: String) -> Value {
 
 #[tauri::command]
 async fn create_project_file(name: String) -> Value {
+    if !is_safe_relative(&name) {
+        return json!({ "ok": false, "error": "Nombre no válido." });
+    }
     let target = project_root().join(&name);
     if let Some(parent) = target.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    match fs::write(&target, "") {
-        Ok(_) => json!({ "ok": true }),
-        Err(e) => json!({ "ok": false, "error": e.to_string() }),
-    }
+    create_empty_new(&target)
 }
 
 #[tauri::command]
@@ -293,16 +329,23 @@ async fn fs_write_file(path: String, text: String) -> Value {
 
 #[tauri::command]
 async fn fs_create_file(dir: String, name: String) -> Value {
-    match fs::write(PathBuf::from(&dir).join(&name), "") {
-        Ok(_) => json!({ "ok": true }),
-        Err(e) => json!({ "ok": false, "error": e.to_string() }),
+    if !is_plain_name(&name) {
+        return json!({ "ok": false, "error": "Nombre no válido (sin rutas)." });
     }
+    create_empty_new(&PathBuf::from(&dir).join(&name))
 }
 
 #[tauri::command]
 async fn fs_create_folder(dir: String, name: String) -> Value {
-    match fs::create_dir_all(PathBuf::from(&dir).join(&name)) {
-        Ok(_) => json!({ "ok": true }),
+    if !is_plain_name(&name) {
+        return json!({ "ok": false, "error": "Nombre no válido (sin rutas)." });
+    }
+    let target = PathBuf::from(&dir).join(&name);
+    match fs::create_dir(&target) {
+        Ok(_) => json!({ "ok": true, "path": target.to_string_lossy() }),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            json!({ "ok": false, "error": "La carpeta ya existe." })
+        }
         Err(e) => json!({ "ok": false, "error": e.to_string() }),
     }
 }

@@ -1,4 +1,11 @@
-# tipo   nombre      ruta                                               volumen
-sfx      disparo     resources/Sounds/laserSmall_000.ogg            0.85
-sfx      crunch      resources/Sounds/explosionCrunch_000.ogg       0.55
-loop     calor       resources/Sounds/thrusterFire_004.ogg          0.90
+# Demo nocturna (src/resources/Sounds/night/)
+sfx      pasos          resources/Sounds/night/164865__sunboy__gravel-steps.wav                  0.90
+sfx      risas          resources/Sounds/night/416703__funwithsound__laugh-group-of-children.wav 0.85
+loop     noche          resources/Sounds/night/523439__clearwavsound__night-time-crickets-call.wav 0.45
+sfx      coyotes        resources/Sounds/night/640060__samsterbirdies__coyotes-howling.flac       0.65
+sfx      final_perdida  resources/Sounds/night/673189__samuelgrvega__audio-final-con-perdida.mp3  0.70
+sfx      gota           resources/Sounds/night/853900__alexzavesa__water-drop-tap-4.wav           0.85
+sfx      risas_2        resources/Sounds/night/439666__teumova__child_laughing_1.wav                   0.90
+sfx      risas_3        resources/Sounds/night/872127__signaturesoundsorg__child-laughing-sound-effects.wav 0.90
+sfx      bebe_1         resources/Sounds/night/26761__zerolagtime__baby_crying2.wav    0.95
+sfx      bebe_2         resources/Sounds/night/640624__piggyfringe__baby-crying.mp3    0.95

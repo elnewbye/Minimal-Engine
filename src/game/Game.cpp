@@ -132,10 +132,10 @@ bool Game_Init() {
 
     if (s_scene->onStart && !s_scene->onStart()) return false;
 
-    // Submits 3D scene geometry through DrawKit using the active lighting shader.
-    Display_SetRender3DCallback([](const Camera &) {
+    // Submits 3D scene geometry through DrawKit using the active lighting shader and pass camera.
+    Display_SetRender3DCallback([](const Camera &cam) {
         DrawKit_BeginFrame(Display_LightingShader());
-        if (s_scene && s_scene->onRender3D) s_scene->onRender3D();
+        if (s_scene && s_scene->onRender3D) s_scene->onRender3D(cam);
         DrawKit_EndFrame();
     });
     // Submits 2D scene overlay rendering for the current frame.
