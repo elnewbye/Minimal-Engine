@@ -8,7 +8,7 @@ The goals are simple:
 - **Pleasant for programmers.** Clean C++17, a small codebase you can read in an afternoon, and everything tunable from text files and Lua.
 - **Runs on modest hardware.** Built with low-end PCs in mind (dual-core CPUs, integrated graphics, 8 GB of RAM).
 
-> **Status:** early and under active development. APIs may change.
+> **Status:** **v1.0**, the first official release. Minimal-Engine is out of alpha and under active development.
 
 ---
 
