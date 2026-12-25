@@ -434,8 +434,17 @@ medit: mEditor$(EXE)
 # ---------- Dependencias: make deps (descarga solo lo que falte en third_party/) ----------
 # $(call clonar,carpeta,archivo que prueba que ya está,url y opciones)
 clonar = @if [ -e "$(2)" ]; then echo "  OK     $(1)"; else echo "  CLONE  $(1)"; git clone --depth 1 $(3) "$(1)"; fi
+# Las librerías son submódulos: si faltan, se traen en la versión que fija el repo.
+submodulo = @[ -e "$(2)" ] || git submodule update --init --recursive -- "$(1)" 2>/dev/null || true
 .PHONY: deps
 deps:
+	$(call submodulo,third_party/raylib,third_party/raylib/src/raylib.h)
+	$(call submodulo,$(JOLT_DIR),$(JOLT_DIR)/Build/CMakeLists.txt)
+	$(call submodulo,$(SOLOUD_DIR),$(SOLOUD_DIR)/include/soloud.h)
+	$(call submodulo,$(IMGUI_DIR),$(IMGUI_DIR)/imgui.cpp)
+	$(call submodulo,$(RLIMGUI_DIR),$(RLIMGUI_DIR)/rlImGui.cpp)
+	$(call submodulo,$(patsubst %/src,%,$(IMGUIZMO_DIR)),$(IMGUIZMO_DIR)/ImGuizmo.cpp)
+	$(call submodulo,$(TEXTEDIT_DIR),$(TEXTEDIT_DIR)/TextEditor.cpp)
 	$(call clonar,third_party/raylib,third_party/raylib/src/raylib.h,https://github.com/raysan5/raylib.git)
 	$(call clonar,$(JOLT_DIR),$(JOLT_DIR)/Build/CMakeLists.txt,https://github.com/jrouwe/JoltPhysics.git)
 	$(call clonar,$(SOLOUD_DIR),$(SOLOUD_DIR)/include/soloud.h,https://github.com/jarikomppa/soloud.git)

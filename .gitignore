@@ -13,6 +13,7 @@
 /src/mEditor
 /src/mEditor.exe
 /src/leveled
+/src/crowbar
 *.o
 *.d
 *.a
@@ -27,13 +28,9 @@ editor_run.lock
 editor_layout*.ini
 imgui.ini
 
-# ---------- Librerías del editor: las descarga 'make deps' ----------
+# ---------- Carpetas viejas que ya no se usan ----------
 /src/third_party/imgui/
-/src/third_party/imgui-docking/
-/src/third_party/rlImGui/
-/src/third_party/ImGuizmo/
 /src/third_party/ImGuiColorTextEdit/
-/src/third_party/TextEditGoossens/
 
 # ---------- Jolt / SoLoud / raylib: SOLO sus compilados ----------
 **/third_party/**/Build/*/

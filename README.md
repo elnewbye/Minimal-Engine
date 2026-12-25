@@ -34,12 +34,12 @@ The goals are simple:
 ## Quick start
 
 ```bash
-git clone https://github.com/elnewbye/Minimal-Engine.git
+git clone --recurse-submodules https://github.com/elnewbye/Minimal-Engine.git
 cd Minimal-Engine/src      # the engine lives in src/
 
 # 1. Install the system packages (see the list for your OS below)
 
-# 2. Download the libraries into third_party/ (only the missing ones)
+# 2. Get any library you skipped
 make deps
 
 # 3. Build and run the game
@@ -57,7 +57,7 @@ The first build takes a while because it compiles raylib, Jolt and SoLoud once. 
 
 ## Requirements
 
-You need a C++17 compiler, `make`, `cmake` (used to build Jolt), `git`, `pkg-config` and the Lua 5.4 development files. The C++ libraries are downloaded into `src/third_party/` by `make deps`. The editor also uses `zip` to export projects and `bash` for its terminal.
+You need a C++17 compiler, `make`, `cmake` (used to build Jolt), `git`, `pkg-config` and the Lua 5.4 development files. All C++ libraries are git submodules in `src/third_party/`; `make deps` fetches any that are missing. The editor also uses `zip` to export projects and `bash` for its terminal.
 
 **Debian / Ubuntu**
 ```bash
@@ -232,13 +232,9 @@ Run `make info` and include its output when you report a build problem.
 
 ---
 
-## For maintainers: pinning versions
+## For maintainers: versions
 
-`make deps` downloads the latest version of each library and never updates a folder that already exists. These libraries change their APIs between releases, so note the versions you develop against:
-
-```bash
-for d in third_party/*/; do echo "$d $(git -C "$d" rev-parse --short HEAD)"; done
-```
+Every library in `third_party/` is pinned by a git submodule, so a fresh clone builds against the same versions. To update one, check out the new commit inside its folder, test the game and the editor, then commit the folder.
 
 ---
 

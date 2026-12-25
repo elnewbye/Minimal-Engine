@@ -7,3 +7,15 @@
 [submodule "src/third_party/raylib"]
 	path = src/third_party/raylib
 	url = https://github.com/raysan5/raylib.git
+[submodule "src/third_party/imgui-docking"]
+	path = src/third_party/imgui-docking
+	url = https://github.com/ocornut/imgui
+[submodule "src/third_party/rlImGui"]
+	path = src/third_party/rlImGui
+	url = https://github.com/raylib-extras/rlImGui.git
+[submodule "src/third_party/ImGuizmo"]
+	path = src/third_party/ImGuizmo
+	url = https://github.com/CedricGuillemet/ImGuizmo.git
+[submodule "src/third_party/TextEditGoossens"]
+	path = src/third_party/TextEditGoossens
+	url = https://github.com/goossens/ImGuiColorTextEdit
