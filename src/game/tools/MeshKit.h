@@ -17,7 +17,7 @@ enum class MeshCollisionPreset {
 struct MeshKitDesc {
     const char         *name         = "mesh_kit";
     const char         *modelPath    = nullptr;
-    const char         *material     = nullptr;
+    const char         *material     = nullptr;   // nullptr/"" = usar los materiales propios del modelo (multi-material)
     Vector3             pos          = { 0.0f, 0.0f, 0.0f };
     Vector3             rotDeg       = { 0.0f, 0.0f, 0.0f };
     Vector3             scale        = { 1.0f, 1.0f, 1.0f };

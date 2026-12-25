@@ -94,6 +94,7 @@ void main() {
         vec3 lightDir = vec3(0.0);
         float attenuation = 1.0;
         float spotFactor  = 1.0;
+        float intensity   = 1.0;
 
         if (lights[i].type == 0) {
             vec3 dirVec = lights[i].target - lights[i].position;
@@ -102,13 +103,17 @@ void main() {
             vec3 toFrag = lights[i].position - fragPosition;
             float dist = length(toFrag);
             lightDir = (dist > 1e-5) ? (toFrag / dist) : vec3(0.0, 1.0, 0.0);
-            attenuation = 1.0 / (1.0 + 0.045 * dist + 0.012 * dist * dist);
+            // Misma distancia/alcance
+            attenuation = 1.0 / (1.0 + 0.025 * dist + 0.006 * dist * dist);
+            // Un poco más intensa, sin quemar
+            intensity   = 1.55;
 
             vec3 spotAxis = lights[i].target - lights[i].position;
             if (length(spotAxis) > 1e-5) {
                 vec3 spotDir = normalize(spotAxis);
                 float cosTheta = dot(normalize(-toFrag), spotDir);
-                spotFactor = smoothstep(0.72, 0.88, cosTheta);
+                // Cono más cerrado y enfocado
+                spotFactor = smoothstep(0.80, 0.93, cosTheta);
             }
         } else {
             vec3 toLight = lights[i].position - fragPosition;
@@ -118,7 +123,7 @@ void main() {
         }
 
         float diff   = max(dot(normal, lightDir), 0.0);
-        float factor = attenuation * spotFactor;
+        float factor = attenuation * spotFactor * intensity;
         if (diff <= 0.0 || factor < 0.002) continue;   // de espaldas o sin aporte: sin coste de sombra
 
         int base = lightShadowBase[i];

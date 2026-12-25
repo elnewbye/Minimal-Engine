@@ -27,7 +27,7 @@ const Def kDefaults[] = {
     { Act::Drop,        INPUT_PRESS, NK,       NK,           MOUSE_BUTTON_RIGHT,    NM,    GAMEPAD_BUTTON_LEFT_TRIGGER_2,    NP,  NA,                       1.0f, false },
     { Act::SpawnProp,   INPUT_PRESS, KEY_F,    NK,           NM,                    NM,    GAMEPAD_BUTTON_RIGHT_FACE_LEFT,   NP,  NA,                       1.0f, false },
     { Act::CycleShape,  INPUT_PRESS, KEY_R,    NK,           NM,                    NM,    GAMEPAD_BUTTON_RIGHT_FACE_UP,     NP,  NA,                       1.0f, false },
-    { Act::ToggleCursor,INPUT_PRESS, KEY_TAB,  NK,           NM,                    NM,    GAMEPAD_BUTTON_MIDDLE_RIGHT,      NP,  NA,                       1.0f, false },
+    { Act::ToggleCursor,INPUT_PRESS, KEY_F2,  NK,           NM,                    NM,    GAMEPAD_BUTTON_MIDDLE_RIGHT,      NP,  NA,                       1.0f, false },
 
     { Act::DebugProfiler,  INPUT_PRESS, KEY_F3,  NK, NM, NM, NP, NP, NA, 1.0f, false },
     { Act::Fullscreen,     INPUT_PRESS, KEY_F11, NK, NM, NM, NP, NP, NA, 1.0f, false },

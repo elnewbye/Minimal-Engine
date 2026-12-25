@@ -10,6 +10,7 @@
 #include <fstream>
 #include <sstream>
 #include <unordered_map>
+#include <unordered_set>
 #include <cstring>
 #include <cstdlib>
 #include <algorithm>
@@ -73,7 +74,8 @@ std::unordered_map<std::string, int> s_modelPathToIndex;
 std::vector<CachedTextureEntry> s_textureEntries;
 std::unordered_map<std::string, int> s_texturePathToIndex;
 
-std::vector<std::string> s_meshKitMaterialNames;
+// Nodo-based: los punteros c_str() que se pasan a MeshKit/WorldKit siguen siendo válidos al insertar más nombres.
+std::unordered_set<std::string> s_meshKitMaterialNames;
 
 // Trims whitespace and quotes, returning an empty string for none or null placeholders.
 std::string NormalizeTexturePath(const std::string &raw) {
@@ -133,6 +135,8 @@ std::string ResolveRelativePath(const std::string &baseDir, const std::string &r
 }
 
 // Parses the diffuse color and diffuse map from the first material in an MTL file.
+// Solo se usa cuando el nivel pide EXPLÍCITAMENTE un .mtl como textura (columna texture) o como modelo legacy.
+// Los modelos .obj con varios materiales los carga raylib (LoadModel) con todos sus materiales/texturas.
 bool ParseMtlFirstMaterial(const std::string &mtlPath, MtlMaterialInfo &outInfo) {
     if (mtlPath.empty() || !FileExists(mtlPath.c_str())) return false;
 
@@ -251,9 +255,11 @@ const char *GetOrRegisterMeshKitMaterial(const LevelEntity &ent) {
 
     const char *validTex = (!resolvedTex.empty() && FileExists(resolvedTex.c_str())) ? resolvedTex.c_str() : nullptr;
     std::string matName = "lvl_" + (validTex ? std::string(validTex) : std::string("color"));
-    DrawKit_SetMaterial(matName.c_str(), validTex, resolvedColor, 1.0f);
-    s_meshKitMaterialNames.push_back(std::move(matName));
-    return s_meshKitMaterialNames.back().c_str();
+    auto ins = s_meshKitMaterialNames.insert(std::move(matName));
+    if (ins.second) {   // solo se registra la primera vez que aparece ese nombre
+        DrawKit_SetMaterial(ins.first->c_str(), validTex, resolvedColor, 1.0f);
+    }
+    return ins.first->c_str();
 }
 
 // Unloads all cached GPU textures and clears the texture cache tables.
@@ -301,6 +307,56 @@ void ExtractMeshCollisionData(const Model& m, CachedModelEntry& out) {
     }
 }
 
+// Prepara las texturas que raylib cargó para cada material del modelo: tiling (REPEAT), mipmaps y filtrado trilineal.
+// Salta la textura blanca por defecto de raylib (compartida por todo) y los mapas de cubo.
+void ConfigureModelMaterialTextures(Model &m) {
+    if (m.materialCount <= 0 || !m.materials) return;
+    const unsigned int defaultTexId = rlGetTextureIdDefault();
+    std::unordered_map<unsigned int, int> configured;   // id de textura -> nº de mipmaps tras configurarla
+
+    for (int i = 0; i < m.materialCount; ++i) {
+        for (int k = 0; k <= MATERIAL_MAP_HEIGHT; ++k) {   // mapas 2D (los cubemaps/irradiance/prefilter quedan fuera)
+            Texture2D &tex = m.materials[i].maps[k].texture;
+            if (tex.id == 0 || tex.id == defaultTexId) continue;
+
+            auto it = configured.find(tex.id);
+            if (it != configured.end()) {   // la misma textura en otro slot/material: solo sincroniza la copia local
+                tex.mipmaps = it->second;
+                continue;
+            }
+            SetTextureWrap(tex, TEXTURE_WRAP_REPEAT);
+            GenTextureMipmaps(&tex);
+            SetTextureFilter(tex, TEXTURE_FILTER_TRILINEAR);
+            configured[tex.id] = tex.mipmaps;
+        }
+    }
+}
+
+// Sustituye temporalmente el difuso de TODOS los materiales por una textura de override manual
+// y lo restaura al salir del ámbito (el modelo cacheado es compartido entre entidades).
+struct DiffuseOverrideGuard {
+    Model *model = nullptr;
+    std::vector<Texture2D> saved;
+
+    DiffuseOverrideGuard(Model &m, const CachedTextureEntry *override_) {
+        if (!override_ || !override_->valid || m.materialCount <= 0 || !m.materials) return;
+        model = &m;
+        saved.reserve(static_cast<size_t>(m.materialCount));
+        for (int i = 0; i < m.materialCount; ++i) {
+            saved.push_back(m.materials[i].maps[MATERIAL_MAP_DIFFUSE].texture);
+            m.materials[i].maps[MATERIAL_MAP_DIFFUSE].texture = override_->texture;
+        }
+    }
+    ~DiffuseOverrideGuard() {
+        if (!model) return;
+        for (size_t i = 0; i < saved.size(); ++i) {
+            model->materials[i].maps[MATERIAL_MAP_DIFFUSE].texture = saved[i];
+        }
+    }
+    DiffuseOverrideGuard(const DiffuseOverrideGuard &) = delete;
+    DiffuseOverrideGuard &operator=(const DiffuseOverrideGuard &) = delete;
+};
+
 // Loads and caches a 3D model along with its bounds, size, and collision mesh data.
 int GetOrLoadModelCached(const std::string &modelPath) {
     if (modelPath.empty()) return -1;
@@ -331,20 +387,9 @@ int GetOrLoadModelCached(const std::string &modelPath) {
         return idx;
     }
 
-    if (m.materialCount > 0 && m.materials &&
-        m.materials[0].maps[MATERIAL_MAP_DIFFUSE].texture.id == 0) {
-        std::string companionMtl = ReplaceExtension(modelPath, ".mtl");
-        MtlMaterialInfo mtl{};
-        if (ParseMtlFirstMaterial(companionMtl, mtl) && !mtl.diffuseMapPath.empty()) {
-            int texIdx = GetOrLoadTextureCached(mtl.diffuseMapPath);
-            const CachedTextureEntry *texEntry = GetTextureEntry(texIdx);
-            if (texEntry && texEntry->valid) {
-                for (int i = 0; i < m.materialCount; ++i) {
-                    SetMaterialTexture(&m.materials[i], MATERIAL_MAP_DIFFUSE, texEntry->texture);
-                }
-            }
-        }
-    }
+    // raylib ya cargó TODOS los materiales y texturas del .mtl compañero: no se pisan aquí.
+    // El override manual de textura (ent.texturePath) se aplica por entidad al dibujar (DrawDynamicEntities).
+    ConfigureModelMaterialTextures(m);
 
     BoundingBox totalBox = GetMeshBoundingBox(m.meshes[0]);
     for (int i = 1; i < m.meshCount; i++) {
@@ -447,6 +492,14 @@ PhysMotionType ResolveMotionType(const LevelEntity &ent) {
     return PhysMotionType::Static;
 }
 
+// True si el nivel fuerza un material único sobre el modelo (override manual), en vez de usar los del .mtl.
+bool HasExplicitModelMaterial(const LevelEntity &ent) {
+    if (!ent.texturePath.empty()) return true;
+    const std::string &tag = ent.surfaceTag;
+    if (tag.empty() || tag == "default") return false;
+    return tag.rfind("prop", 0) != 0;   // "prop", "prop_light", "prop_spot": etiquetas del editor, no materiales
+}
+
 // Spawns a static MeshKit body or creates a PhysicsKit body for the given entity.
 uint32_t CreatePhysicsBodyForEntity(const LevelEntity &ent, const CachedModelEntry *cachedModel,
                                     const char *name, uint32_t ownerId) {
@@ -458,7 +511,9 @@ uint32_t CreatePhysicsBodyForEntity(const LevelEntity &ent, const CachedModelEnt
         MeshKitDesc mkDesc{};
         mkDesc.name         = (name && name[0] != '\0') ? name : ent.modelPath.c_str();
         mkDesc.modelPath    = ent.modelPath.c_str();
-        mkDesc.material     = GetOrRegisterMeshKitMaterial(ent);
+        // nullptr = usar los materiales propios del modelo (multi-material). Solo se fuerza un material único
+        // si el nivel lo pide explícitamente: textura manual, o un surfaceTag distinto de "default" (nombre de material).
+        mkDesc.material     = HasExplicitModelMaterial(ent) ? GetOrRegisterMeshKitMaterial(ent) : nullptr;
         mkDesc.pos          = { ent.position.x, ent.position.y, ent.position.z };
         mkDesc.rotDeg       = { ent.rotation.x, ent.rotation.y, ent.rotation.z };
         mkDesc.scale        = { sx, sy, sz };
@@ -811,7 +866,7 @@ void LevelLoader::SyncPhysics() {
             ent.position = { pos.x, pos.y, pos.z };
             ent.rotation = { rot.x, rot.y, rot.z };
             if (ent.lightId != 0) {
-                Vector3 lPos = Vector3Add(ent.position, kPropLightOffset);
+                Vector3 lPos = ent.isSensor ? ent.position : Vector3Add(ent.position, kPropLightOffset);
                 LightKit_SetPosition(ent.lightId, lPos);
                 if (ent.surfaceTag == kPropSpotTag) {
                     LightKit_SetTarget(ent.lightId, ComputeSpotTarget(lPos, ent.rotation));
@@ -849,9 +904,9 @@ void LevelLoader::SpawnLights() {
 
             LightKitDesc desc{};
             desc.type     = isSpot ? LightKitType::Spot : LightKitType::Point;
-            desc.position = Vector3Add(ent.position, kPropLightOffset);
+            desc.position = ent.isSensor ? ent.position : Vector3Add(ent.position, kPropLightOffset);
             desc.target   = isSpot ? ComputeSpotTarget(desc.position, ent.rotation) : Vector3{ 0.0f, 0.0f, 0.0f };
-            desc.color    = kPropLightColor;
+            desc.color    = ent.color; // Respeta el color/intensidad guardado desde PropDevKit
             desc.enabled  = true;
             ent.lightId = LightKit_Create(desc);
             if (ent.lightId == 0) {
@@ -1001,32 +1056,15 @@ bool LevelLoader::Load(const std::string& filename) {
                 ent.texturePath = NormalizeTexturePath(sTex);
             }
 
+            // Compat: un nivel antiguo puede apuntar al .mtl; el modelo real es el .obj hermano.
+            // Los materiales y texturas del .mtl los carga raylib con el modelo: NO se copian a texturePath/color
+            // (texturePath es solo un override manual explícito del nivel).
             if (HasExtension(ent.modelPath, ".mtl")) {
-                MtlMaterialInfo mtl{};
-                if (ParseMtlFirstMaterial(ent.modelPath, mtl)) {
-                    if (ent.texturePath.empty() && !mtl.diffuseMapPath.empty()) {
-                        ent.texturePath = mtl.diffuseMapPath;
-                    }
-                    if (mtl.hasDiffuseColor && Trim(hexCol).empty()) {
-                        ent.color = mtl.diffuseColor;
-                    }
-                    std::string objCandidate = ReplaceExtension(ent.modelPath, ".obj");
-                    if (FileExists(objCandidate.c_str())) {
-                        ent.modelPath = objCandidate;
-                    } else {
-                        ent.modelPath.clear();
-                    }
-                }
-            } else if (!ent.modelPath.empty()) {
-                std::string companionMtl = ReplaceExtension(ent.modelPath, ".mtl");
-                MtlMaterialInfo mtl{};
-                if (ParseMtlFirstMaterial(companionMtl, mtl)) {
-                    if (ent.texturePath.empty() && !mtl.diffuseMapPath.empty()) {
-                        ent.texturePath = mtl.diffuseMapPath;
-                    }
-                    if (mtl.hasDiffuseColor && Trim(hexCol).empty()) {
-                        ent.color = mtl.diffuseColor;
-                    }
+                std::string objCandidate = ReplaceExtension(ent.modelPath, ".obj");
+                if (FileExists(objCandidate.c_str())) {
+                    ent.modelPath = objCandidate;
+                } else {
+                    ent.modelPath.clear();
                 }
             }
 
@@ -1154,7 +1192,9 @@ void LevelLoader::BuildBatchedChunks() {
 
 // Renders visible dynamic entities, 3D models, and sensors inside the camera view cone.
 void LevelLoader::DrawDynamicEntities(Shader vectorShader, const Camera& camera, float maxDist) {
-    bool hasCamera = (Vector3Length(Vector3Subtract(camera.target, camera.position)) > 1e-5f);
+    // En el pase de sombras se recorta con las matrices de la luz (rlgl), no con la cámara del jugador.
+    bool hasCamera = !Display_IsShadowPass() &&
+                     (Vector3Length(Vector3Subtract(camera.target, camera.position)) > 1e-5f);
     ViewConeData cone = hasCamera ? BuildConeFromCamera(camera) : BuildConeFromMatrices();
     Shader activeModelShader = Display_LightingShader();
 
@@ -1175,12 +1215,6 @@ void LevelLoader::DrawDynamicEntities(Shader vectorShader, const Camera& camera,
                 m.materials[0].shader.id != activeModelShader.id) {
                 for (int i = 0; i < m.materialCount; i++) {
                     m.materials[i].shader = activeModelShader;
-                }
-            }
-
-            if (texEntry && texEntry->valid && m.materialCount > 0 && m.materials) {
-                for (int i = 0; i < m.materialCount; i++) {
-                    m.materials[i].maps[MATERIAL_MAP_DIFFUSE].texture = texEntry->texture;
                 }
             }
 
@@ -1209,13 +1243,18 @@ void LevelLoader::DrawDynamicEntities(Shader vectorShader, const Camera& camera,
                 MatrixMultiply(MatrixMultiply(matCenter, matScale), matRot),
                 matTrans
             );
-            DrawModel(m, (Vector3){ 0.0f, 0.0f, 0.0f }, 1.0f, ent.color);
+            {
+                // Sin override manual (texEntry == nullptr) el modelo usa los materiales de su .mtl.
+                DiffuseOverrideGuard overrideGuard(m, texEntry);
+                DrawModel(m, (Vector3){ 0.0f, 0.0f, 0.0f }, 1.0f, ent.color);
+            }
             continue;
         }
 
         Color tint = ent.color;
-        if (ent.isSensor) {
-            tint.a = static_cast<unsigned char>(std::min<int>(tint.a, 110));
+        // No dibujar las esferas/nodos de luz (siguen iluminando con LightKit)
+        if (ent.isSensor && (ent.surfaceTag == kPropLightTag || ent.surfaceTag == kPropSpotTag)) {
+            continue;
         }
 
         DrawPrimitiveWithDrawKit(ent, texEntry, tint);
@@ -1229,7 +1268,9 @@ void LevelLoader::Draw(Shader vectorShader) {
 
 // Sorts and draws visible batched chunks front-to-back followed by dynamic entities.
 void LevelLoader::DrawWithCamera(Shader vectorShader, const Camera& camera) {
-    bool hasCamera = (Vector3Length(Vector3Subtract(camera.target, camera.position)) > 1e-5f);
+    // En el pase de sombras se recorta con las matrices de la luz (rlgl), no con la cámara del jugador.
+    bool hasCamera = !Display_IsShadowPass() &&
+                     (Vector3Length(Vector3Subtract(camera.target, camera.position)) > 1e-5f);
     ViewConeData cone = hasCamera ? BuildConeFromCamera(camera) : BuildConeFromMatrices();
     const float maxDist = Display_GetConfig().fogDistance;
 

@@ -4,13 +4,15 @@
 #  Regla: se versiona SOLO lo que escribes tú. Lo que se puede regenerar, no.
 # =============================================================================
 
-# ---------- Compilación del juego (Makefile de src/) ----------
+# ---------- Compilación del juego y del editor (Makefile de src/) ----------
 /src/build/
 /src/mEngine
 /src/mEngine-debug
 /src/mEngine.exe
 /src/mEngine-debug.exe
-/src/crowbar
+/src/mEditor
+/src/mEditor.exe
+/src/leveled
 *.o
 *.d
 *.a
@@ -19,7 +21,21 @@
 *.gch
 *.pch
 
-# ---------- Jolt / SoLoud / raylib: SOLO sus compilados (el código fuente no se ignora) ----------
+# ---------- Archivos que crea el editor al usarlo ----------
+editor_run.log
+editor_run.lock
+editor_layout*.ini
+imgui.ini
+
+# ---------- Librerías del editor: las descarga 'make deps' ----------
+/src/third_party/imgui/
+/src/third_party/imgui-docking/
+/src/third_party/rlImGui/
+/src/third_party/ImGuizmo/
+/src/third_party/ImGuiColorTextEdit/
+/src/third_party/TextEditGoossens/
+
+# ---------- Jolt / SoLoud / raylib: SOLO sus compilados ----------
 **/third_party/**/Build/*/
 **/third_party/**/build/
 **/third_party/**/CMakeFiles/
@@ -29,18 +45,6 @@
 **/third_party/**/compile_commands.json
 **/third_party/**/_deps/
 **/third_party/**/Testing/
-
-# ---------- Editor web (mEngine-editor) y Tauri (src-tauri) ----------
-node_modules/
-**/mEngine-editor/dist/
-**/mEngine-editor/.vite/
-**/src-tauri/target/
-**/src-tauri/gen/
-**/src-tauri/WixTools/
-*.log
-npm-debug.log*
-yarn-error.log*
-.pnpm-debug.log*
 
 # ---------- IDE / herramientas de código ----------
 .vscode/
@@ -77,13 +81,13 @@ perf.data.*
 callgrind.out.*
 cachegrind.out.*
 massif.out.*
+*.log
 *.tmp
 *.bak
 *.orig
 *.rej
 
-# ---------- Archivos locales del juego (descomenta lo que aplique) ----------
+# ---------- Archivos locales ----------
+*.zip
 # saves/
 # *.sav
-*.zip
-/src/game/spaceflight/

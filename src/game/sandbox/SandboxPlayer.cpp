@@ -116,7 +116,7 @@ static void DetachFromCylinder(bool stepForwardOnExit) {
             Vector3 fwd = SbPlayer_Forward();
             PhysVec3 exitPos{
                 pPos.x + fwd.x * 0.75f,
-                pPos.y + 0.15f,
+                pPos.y + 0.30f,
                 pPos.z + fwd.z * 0.75f
             };
             PhysicsKit_SetTransform(s_playerBodyId, exitPos, pRot);
@@ -214,7 +214,7 @@ void SbPlayer_Spawn() {
     s_jumpQueued = false;
 
     const float radius = 0.35f;
-    const float height = 1.80f;
+    const float height = 2.0f;
     const Vector3 spawnPos = { 0.0f, 1.5f, 16.0f };
 
     PhysBodyDesc pBody{};
@@ -246,6 +246,32 @@ void SbPlayer_Spawn() {
     pDesc.color      = 0x60A5FAFF;
 
     s_playerId = ActorKit_Spawn(pDesc);
+}
+
+void SbPlayer_SetPosition(Vector3 pos) {
+    DetachFromCylinder(false);
+    s_jumpQueued = false;
+
+    if (s_playerBodyId != 0) {
+        PhysVec3 curPos{}, curRot{};
+        PhysicsKit_GetTransform(s_playerBodyId, curPos, curRot);
+        PhysicsKit_SetTransform(s_playerBodyId, { pos.x, pos.y, pos.z }, curRot);
+        PhysicsKit_SetLinearVelocity(s_playerBodyId, { 0.0f, 0.0f, 0.0f });
+    }
+
+    if (s_playerId != 0) {
+        if (auto *mutPlayer = const_cast<ActorState *>(ActorKit_FindById(s_playerId))) {
+            mutPlayer->pos = { pos.x, pos.y, pos.z };
+        }
+        ActorKit_SetTargetPos({ pos.x, pos.y, pos.z });
+    }
+
+    float eyeOffset = (s_playerId != 0 && ActorKit_FindById(s_playerId))
+        ? ActorKit_FindById(s_playerId)->desc.drawSize.y * 0.42f
+        : 0.75f;
+
+    s_camera.position = { pos.x, pos.y + eyeOffset, pos.z };
+    s_camera.target   = Vector3Add(s_camera.position, SbPlayer_Forward());
 }
 
 void SbPlayer_Update() {

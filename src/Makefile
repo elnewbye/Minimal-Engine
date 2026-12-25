@@ -11,6 +11,8 @@
 #  make info            muestra lo que detectó (SO, CPU, librerías, flags, archivos)
 #  make clean           borra objetos y binarios del juego (conserva Jolt)
 #  make distclean       borra todo build/ (incluye Jolt compilado)
+#  make deps            descarga en third_party/ las dependencias que falten
+#  make editor          compila y abre el editor (igual que make medit)
 
 # ---------- Configuración básica ----------
 MAIN       ?= Minimal.cpp
@@ -98,6 +100,20 @@ endif
 rwildcard = $(foreach d,$(wildcard $(1:=/*)),$(call rwildcard,$d,$2) $(filter $(subst *,%,$2),$d))
 
 SRC      := $(filter-out $(EXCLUDE),$(wildcard $(MAIN)) $(foreach d,$(SRC_DIRS),$(call rwildcard,$d,*.cpp)))
+# ---------- Proyecto externo: make PROYECTO=/ruta ----------
+# Si el proyecto tiene src/, su código reemplaza a game/sandbox y game/projects.
+PROYECTO ?=
+ifneq ($(PROYECTO),)
+  BIN := $(PROYECTO)/$(BIN)
+  PROJ_CPP := $(call rwildcard,$(PROYECTO)/src,*.cpp)
+endif
+ifneq ($(PROJ_CPP),)
+  SRC := $(filter-out game/sandbox/% game/projects/%,$(SRC))
+  PROJ_OBJDIR := $(PROYECTO)/build/$(MODE)
+  PROJ_OBJ := $(patsubst $(PROYECTO)/src/%.cpp,$(PROJ_OBJDIR)/%.o,$(PROJ_CPP))
+  PROJ_INC := $(addprefix -I,$(sort $(patsubst %/,%,$(dir $(call rwildcard,$(PROYECTO)/src,*.h)))))
+endif
+
 HDRS     := $(foreach d,$(SRC_DIRS),$(call rwildcard,$d,*.h) $(call rwildcard,$d,*.hpp))
 INC_DIRS := $(sort $(patsubst %/,%,$(dir $(HDRS))))
 OBJ      := $(patsubst %.cpp,$(OBJDIR)/%.o,$(SRC))
@@ -213,9 +229,14 @@ else
 endif
 
 LUA_PC := $(firstword $(foreach p,lua5.4 lua-5.4 lua54 lua5.3 lua-5.3 lua,$(shell $(PKG) --exists $(p) 2>/dev/null && echo $(p))))
+LUA_STATIC := $(firstword $(wildcard /usr/lib/liblua5.4.a /usr/lib/x86_64-linux-gnu/liblua5.4.a))
 ifneq ($(LUA_PC),)
   LUA_CFLAGS := $(shell $(PKG) --cflags $(LUA_PC))
-  LUA_LIBS   := $(shell $(PKG) --libs $(LUA_PC))
+  ifneq ($(LUA_STATIC),)
+    LUA_LIBS := $(LUA_STATIC)
+  else
+    LUA_LIBS := $(shell $(PKG) --libs $(LUA_PC))
+  endif
 else
   LUA_LIBS   := -llua
 endif
@@ -261,7 +282,7 @@ INC_FLAGS := $(addprefix -I,$(INC_DIRS)) -isystem $(JOLT_DIR) $(RAYLIB_CFLAGS) $
 
 CXXFLAGS := -std=c++17 -pipe $(OPT_FLAGS) $(LTO_FLAG) $(JOLT_ARCH) $(GC_FLAGS) -fno-exceptions -fno-rtti $(SAN_FLAGS) \
             $(WARN) $(JOLT_DEFS) $(INC_FLAGS) $(SOLOUD_INC) $(CXXFLAGS_EXTRA)
-LDFLAGS  := $(OPT_FLAGS) $(LTO_FLAG) $(JOLT_ARCH) $(SAN_FLAGS) $(GC_LD) $(LD_FAST) $(LDFLAGS_EXTRA)
+LDFLAGS  := $(OPT_FLAGS) $(LTO_FLAG) $(JOLT_ARCH) $(SAN_FLAGS) $(GC_LD) $(LD_FAST) -static-libstdc++ -static-libgcc $(LDFLAGS_EXTRA)
 LDLIBS   := $(SOLOUD_LIB) $(JOLT_LIB) $(LUA_LIBS) $(RAYLIB_LIBS) $(SYS_LIBS)
 
 # ---------- Ejecución (NVIDIA Optimus: usa la GPU dedicada) ----------
@@ -289,9 +310,9 @@ else
 all: $(BIN)
 
 # '+' deja pasar el jobserver de make: con LTO el enlazado se reparte entre los núcleos disponibles
-$(BIN): $(OBJ) $(SOLOUD_LIB) $(JOLT_LIB) $(RAYLIB_LIBFILE)
+$(BIN): $(OBJ) $(PROJ_OBJ) $(SOLOUD_LIB) $(JOLT_LIB) $(RAYLIB_LIBFILE)
 	@echo "  LINK  $@"
-	+@$(CXX) $(LDFLAGS) $(OBJ) -o $@ $(LDLIBS)
+	+@$(CXX) $(LDFLAGS) $(OBJ) $(PROJ_OBJ) -o $@ $(LDLIBS)
 
 # Si cambia cualquier flag (modo, ISA, defines...) todo se recompila. Aquí se crean TODAS las carpetas de objetos, una sola vez.
 $(OBJDIR)/.flags: FORCE
@@ -301,6 +322,15 @@ $(OBJDIR)/.flags: FORCE
 $(OBJDIR)/%.o: %.cpp $(OBJDIR)/.flags
 	@echo "  CXX   $<"
 	@$(CCACHE) $(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
+
+ifneq ($(PROJ_CPP),)
+$(PROJ_OBJDIR)/%.o: $(PROYECTO)/src/%.cpp $(OBJDIR)/.flags
+	@mkdir -p $(dir $@)
+	@echo "  CXX   $<"
+	@$(CCACHE) $(CXX) $(PROJ_INC) $(CXXFLAGS) -MMD -MP -c $< -o $@
+
+-include $(PROJ_OBJ:.o=.d)
+endif
 
 ifdef SOLOUD_LIB
 $(SOLOUD_LIB): $(SOLOUD_OBJ)
@@ -348,10 +378,10 @@ jolt:
 	cmake --build $(JOLT_BUILD) --target Jolt -j$(JOBS)
 
 clean:
-	rm -rf $(BUILD_ROOT)/release $(BUILD_ROOT)/debug mEngine mEngine-debug mEngine.exe mEngine-debug.exe
+	rm -rf $(BUILD_ROOT)/release $(BUILD_ROOT)/debug mEngine mEngine-debug mEngine.exe mEngine-debug.exe mEditor mEditor.exe
 
 distclean:
-	rm -rf $(BUILD_ROOT) mEngine mEngine-debug mEngine.exe mEngine-debug.exe
+	rm -rf $(BUILD_ROOT) mEngine mEngine-debug mEngine.exe mEngine-debug.exe mEditor mEditor.exe
 
 info:
 	@echo "Plataforma     : $(PLATFORM) ($(UNAME_M))"
@@ -362,7 +392,7 @@ info:
 	@echo "Flags desde    : $(FLAGS_FROM)"
 	@echo "Defines Jolt   : $(JOLT_DEFS)"
 	@echo "raylib         : $(if $(RAYLIB_DIR),$(RAYLIB_DIR),$(if $(RAYLIB_PC),pkg-config,sin pkg-config: -lraylib))  $(RAYLIB_CFLAGS)"
-	@echo "Lua            : $(if $(LUA_PC),pkg-config ($(LUA_PC)),sin pkg-config: -llua)  $(LUA_CFLAGS)"
+	@echo "Lua            : $(if $(LUA_PC),pkg-config ($(LUA_PC)),sin pkg-config: -llua) $(if $(LUA_STATIC),[ESTÁTICO: $(LUA_STATIC)],)  $(LUA_CFLAGS)"
 	@echo "Archivos .cpp  : $(words $(SRC))   carpetas -I: $(words $(INC_DIRS))   jobs: $(JOBS)"
 	@echo "SoLoud         : $(if $(SOLOUD_LIB),$(SOLOUD_LIB) ($(words $(SOLOUD_OBJ)) archivos),no encontrado en $(SOLOUD_DIR))"
 	@echo "Acelerar build : ccache: $(if $(CCACHE),$(CCACHE),no)   enlazador: $(if $(FUSE_LD),$(FUSE_LD),por defecto)   LTO: $(if $(LTO_FLAG),sí (LTO=0 para build rápido),no)"
@@ -370,3 +400,46 @@ info:
 
 help:
 	@sed -n '2,30p' Makefile | sed 's/^# \{0,1\}//'
+
+# ---------- Editor de niveles: make editor ----------
+NIVEL ?=
+EDITOR_SRC := $(firstword $(wildcard editor/leveled.cpp leveled.cpp) editor/leveled.cpp)
+
+leveled: $(EDITOR_SRC) $(wildcard $(dir $(EDITOR_SRC))pico.h) $(RAYLIB_LIBFILE)
+	$(CXX) -std=c++17 -O2 -Wall $(RAYLIB_CFLAGS) $< -o $@ $(RAYLIB_LIBS) $(SYS_LIBS)
+
+.PHONY: editor
+editor: medit
+
+# ---------- Editor completo (ImGui): make medit ----------
+IMGUI_DIR    ?= third_party/imgui-docking
+RLIMGUI_DIR  ?= third_party/rlImGui
+IMGUIZMO_DIR ?= third_party/ImGuizmo/src
+TEXTEDIT_DIR ?= third_party/TextEditGoossens
+MEDIT_DIR    := $(dir $(EDITOR_SRC))
+MEDIT_SRC    := $(MEDIT_DIR)editor.cpp \
+                $(addprefix $(IMGUI_DIR)/,imgui.cpp imgui_draw.cpp imgui_tables.cpp imgui_widgets.cpp misc/cpp/imgui_stdlib.cpp) \
+                $(RLIMGUI_DIR)/rlImGui.cpp $(IMGUIZMO_DIR)/ImGuizmo.cpp $(TEXTEDIT_DIR)/TextEditor.cpp
+MEDIT_INC    := $(addprefix -I,$(IMGUI_DIR) $(RLIMGUI_DIR) $(IMGUIZMO_DIR) $(TEXTEDIT_DIR)) \
+                $(addprefix -I,$(dir $(firstword $(call rwildcard,engine,%ObjGuard.h))))
+
+mEditor$(EXE): $(MEDIT_SRC) $(wildcard $(addprefix $(MEDIT_DIR),core.h extra.h retro.h screen.h pixelfont.h)) $(RAYLIB_LIBFILE)
+	@echo "  BUILD $@"
+	@$(CXX) -std=c++17 -O2 -Wall $(MEDIT_INC) $(RAYLIB_CFLAGS) $(MEDIT_SRC) -o $@ -static-libstdc++ -static-libgcc $(RAYLIB_LIBS) $(SYS_LIBS) -lutil
+
+.PHONY: medit
+medit: mEditor$(EXE)
+	$(RUN_ENV) ./mEditor$(EXE)
+
+# ---------- Dependencias: make deps (descarga solo lo que falte en third_party/) ----------
+# $(call clonar,carpeta,archivo que prueba que ya está,url y opciones)
+clonar = @if [ -e "$(2)" ]; then echo "  OK     $(1)"; else echo "  CLONE  $(1)"; git clone --depth 1 $(3) "$(1)"; fi
+.PHONY: deps
+deps:
+	$(call clonar,third_party/raylib,third_party/raylib/src/raylib.h,https://github.com/raysan5/raylib.git)
+	$(call clonar,$(JOLT_DIR),$(JOLT_DIR)/Build/CMakeLists.txt,https://github.com/jrouwe/JoltPhysics.git)
+	$(call clonar,$(SOLOUD_DIR),$(SOLOUD_DIR)/include/soloud.h,https://github.com/jarikomppa/soloud.git)
+	$(call clonar,$(IMGUI_DIR),$(IMGUI_DIR)/imgui.cpp,-b docking https://github.com/ocornut/imgui.git)
+	$(call clonar,$(RLIMGUI_DIR),$(RLIMGUI_DIR)/rlImGui.cpp,https://github.com/raylib-extras/rlImGui.git)
+	$(call clonar,$(patsubst %/src,%,$(IMGUIZMO_DIR)),$(IMGUIZMO_DIR)/ImGuizmo.cpp,https://github.com/CedricGuillemet/ImGuizmo.git)
+	$(call clonar,$(TEXTEDIT_DIR),$(TEXTEDIT_DIR)/TextEditor.cpp,https://github.com/goossens/ImGuiColorTextEdit.git)

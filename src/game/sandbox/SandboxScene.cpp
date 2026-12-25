@@ -1,4 +1,5 @@
 #include "SandboxScene.h"
+#include "../SceneRegistry.h"
 #include "SandboxCommon.h"
 #include "SandboxPlayer.h"
 #include "SandboxProps.h"
@@ -18,16 +19,17 @@
 #include "../tools/LightKit.h"
 #include "../tools/PropKit.h"
 #include <raymath.h>
-#include <cmath>
 #include <cstdio>
+#include <cstdlib>
 
 // Set to 0 (or remove the calls) when you no longer need the prop dev mode.
 #define SANDBOX_ENABLE_PROP_DEV 1
 
 static LevelLoader s_level;
 static bool        s_showHitboxes    = false; // Starts disabled; toggled with V
-static bool        s_devMode         = false; // Starts disabled; F3 toggles PropDevKit + jumping
+static bool        s_devMode         = false; // Starts disabled; F3 toggles PropDevKit
 static bool        s_showShadowAtlas = false; // F8: draws the shadow atlas on screen
+static bool        s_pauseMenuOpen   = false; // ESC: basic pause menu
 #if SANDBOX_ENABLE_PROP_DEV
 static bool        s_devCursorFree   = false;
 #endif
@@ -35,23 +37,28 @@ static bool        s_devCursorFree   = false;
 static bool     s_flashlightOn = true;
 static uint32_t s_flashlightId = 0;
 
-static float    s_dropTimer    = 0.0f;
-
-// Laugh chaos loop (toggled with KEY_TWO)
-static bool  s_laughLoopActive   = false;
-static bool  s_babyPeakTriggered = false;
-static float s_laughTimer        = 0.0f;
-static float s_laughChaos        = 0.0f; // 0.0 -> 1.0 over time
-static const char *s_laughNames[3]   = { "risas", "risas_2", "risas_3" };
-static const float s_laughVolumes[3] = { 1.40f,   0.55f,     0.55f     };
-
-// Gravel footsteps while walking
-static float s_stepTimer = 0.0f;
-
 static Shader s_crtShader      = { 0 };
 static int    s_locCrtTime     = -1;
-static bool   s_crtEnabled     = true;
+static bool   s_crtEnabled     = false;       // F4
 static bool   s_shadersEnabled = true;        // F6 or on-screen button
+
+static void OnShutdown();
+
+// Opens or closes the pause menu and manages cursor visibility.
+static void SetPauseMenu(bool open) {
+    s_pauseMenuOpen = open;
+    if (s_pauseMenuOpen) {
+        EnableCursor();
+    } else {
+#if SANDBOX_ENABLE_PROP_DEV
+        if (!s_devMode || !s_devCursorFree) {
+            DisableCursor();
+        }
+#else
+        DisableCursor();
+#endif
+    }
+}
 
 // Applies the current shader state (CRT / post-processing).
 static void ApplyShadersState() {
@@ -161,7 +168,27 @@ static void UpdateFlashlight() {
 // Returns the configured sandbox level path from engine.cfg.
 static const char *GetSandboxLevelPath() {
     SettingsTable engineCfg = Settings_Load("Configs/engine.cfg");
-    return Settings_GetString(engineCfg, "sandbox_level", "Levels/testbed.lvl");
+    return Settings_GetString(engineCfg, "sandbox_level", "Levels/leveltest.txt");
+}
+
+// Piso base para que un mapa vacio se pueda usar. sandbox_floor = 0 lo quita.
+static const Vector3 kFloorPos  = { 0.0f, -0.5f, 0.0f };
+static const Vector3 kFloorHalf = { 40.0f, 0.5f, 40.0f };
+static bool          s_floor    = true;
+
+static void CreateFloor() {
+    SettingsTable cfg = Settings_Load("Configs/engine.cfg");
+    s_floor = Settings_GetFloat(cfg, "sandbox_floor", 1.0f) > 0.5f;
+    if (!s_floor) return;
+
+    PhysBodyDesc d{};
+    d.name   = "base_floor";
+    d.kind   = PhysBodyKind::Box;
+    d.motion = PhysMotionType::Static;
+    d.pos    = SbToPhys(kFloorPos);
+    d.size   = { kFloorHalf.x * 2.0f, kFloorHalf.y * 2.0f, kFloorHalf.z * 2.0f };
+    d.friction = 0.8f;
+    PhysicsKit_CreateBody(d);
 }
 
 // Sets up the base sandbox physics world without extra props or demo meshes.
@@ -169,12 +196,13 @@ static void SetupEmptyPhysicsScene() {
     SbProps_Clear();
     PhysicsKit_Clear();
     PhysicsKit_Init(-9.81f);
+    CreateFloor();
 }
 
-// Enables or disables PropDevKit and jumping permission.
+// Enables or disables PropDevKit.
 static void SetDevMode(bool enabled, const char *lvlPath) {
     s_devMode = enabled;
-    SbPlayer_SetCanJump(s_devMode);
+    SbPlayer_SetCanJump(true);
 
 #if SANDBOX_ENABLE_PROP_DEV
     if (s_devMode) {
@@ -184,7 +212,9 @@ static void SetDevMode(bool enabled, const char *lvlPath) {
     } else {
         PropDevKit_Shutdown();
         s_devCursorFree = false;
-        DisableCursor();
+        if (!s_pauseMenuOpen) {
+            DisableCursor();
+        }
         InitFlashlight();
     }
 #endif
@@ -216,49 +246,15 @@ static void ReloadScene() {
 
 // Handles sandbox-specific keyboard shortcuts.
 static void HandleSandboxHotkeys() {
-    if (Input_Pressed(Act::ReloadLevel))    ReloadScene();
-    if (Input_Pressed(Act::ToggleHitboxes)) SbDebug_Toggle();
+    if (IsKeyPressed(KEY_ESCAPE)) {
+        SetPauseMenu(!s_pauseMenuOpen);
+        return;
+    }
+    if (s_pauseMenuOpen) return;
 
-    // Disabled so the G key does not toggle stray lights.
-    // if (Input_Pressed(Act::ToggleLightG))   Display_ToggleLight(2);
-    // if (Input_Pressed(Act::ToggleLightB))   Display_ToggleLight(3);
+    if (Input_Pressed(Act::ReloadLevel))    ReloadScene();
 
     if (Input_Pressed(Act::ToggleWire))     DrawKit_SetDebugWireframes(!DrawKit_GetDebugWireframes());
-
-    // Audio demo triggers
-    if (IsKeyPressed(KEY_ONE)) {
-        // 1: Gravel steps near the player (lower volume)
-        Vector3 p = SbPlayer_Camera().position;
-        Vector3 f = SbPlayer_Forward();
-        Audio_PlayAt3D("pasos", p.x + f.x * 2.0f, 0.0f, p.z + f.z * 2.0f, 0.45f, 1.0f, 0.05f);
-        TraceLog(LOG_INFO, "Audio trigger [1]: pasos");
-    }
-    if (IsKeyPressed(KEY_TWO)) {
-        s_laughLoopActive = !s_laughLoopActive;
-        if (s_laughLoopActive) {
-            s_laughTimer        = 0.0f;
-            s_laughChaos        = 0.0f;
-            s_babyPeakTriggered = false;
-            // Fire the first laugh immediately right ahead of the player
-            Vector3 p = SbPlayer_Camera().position;
-            Vector3 f = SbPlayer_Forward();
-            int idx = GetRandomValue(0, 2);
-            Audio_PlayAt3D(s_laughNames[idx],
-                           p.x + f.x * 5.0f, p.y, p.z + f.z * 5.0f,
-                           s_laughVolumes[idx], 0.95f, 0.05f);
-        }
-        TraceLog(LOG_INFO, "Audio laugh loop [2]: %s", s_laughLoopActive ? "ON" : "OFF");
-    }
-    if (IsKeyPressed(KEY_THREE)) {
-        // 3: Coyotes howling (always follows the player, no distance falloff)
-        Audio_Play("coyotes", 1.0f, 1.0f, 0.5f, 0.04f);
-        TraceLog(LOG_INFO, "Audio trigger [3]: coyotes");
-    }
-    if (IsKeyPressed(KEY_FOUR)) {
-        // 4: Final trigger (always follows the player, no distance falloff)
-        Audio_Play("final_perdida", 1.0f, 1.0f, 0.5f, 0.0f);
-        TraceLog(LOG_INFO, "Audio trigger [4]: final_perdida");
-    }
 
     // Flashlight toggle with F
     if (IsKeyPressed(KEY_F)) {
@@ -274,7 +270,7 @@ static void HandleSandboxHotkeys() {
         s_showHitboxes = !s_showHitboxes;
     }
 
-    // F3: toggle PropDevKit and jumping
+    // F3: toggle PropDevKit
     if (IsKeyPressed(KEY_F3)) {
         SetDevMode(!s_devMode, GetSandboxLevelPath());
     }
@@ -344,6 +340,7 @@ static bool OnStart() {
 
     SbPlayer_InitCamera();
     SbPlayer_Update();
+    s_pauseMenuOpen = false;
     DisableCursor();
 
     s_showHitboxes = false;
@@ -351,15 +348,8 @@ static bool OnStart() {
 
     InitSandboxCRT();
 
-    // Ambient night crickets (2D loop from the start)
+    // Unico sonido de la plantilla: grillos en loop
     Audio_SetLoop("noche", 0.45f, 1.0f, false);
-    s_dropTimer = 0.0f;
-
-    s_laughLoopActive   = false;
-    s_babyPeakTriggered = false;
-    s_laughTimer        = 0.0f;
-    s_laughChaos        = 0.0f;
-    s_stepTimer         = 0.0f;
 
     return true;
 }
@@ -367,6 +357,9 @@ static bool OnStart() {
 // Per-frame sandbox updates and input handling.
 static void OnFrame(float dt) {
     HandleSandboxHotkeys();
+    if (s_pauseMenuOpen) {
+        return;
+    }
 
 #if SANDBOX_ENABLE_PROP_DEV
     if (!s_devMode || !s_devCursorFree) {
@@ -388,92 +381,16 @@ static void OnFrame(float dt) {
                       audioCam.up.x, audioCam.up.y, audioCam.up.z);
     Audio_Update();
 
-    // Chaotic spatial laugh loop: becomes overwhelming after 5 seconds from all directions
-    if (s_laughLoopActive) {
-        // Reaches full chaos in ~5 seconds
-        s_laughChaos += dt / 5.0f;
-        if (s_laughChaos > 1.0f) {
-            s_laughChaos = 1.0f;
-            // Peak reached: play both baby crying tracks together once, non-spatial
-            if (!s_babyPeakTriggered) {
-                s_babyPeakTriggered = true;
-                Audio_Play("bebe_1", 1.0f, 1.0f, 0.5f, 0.0f);
-                Audio_Play("bebe_2", 1.0f, 1.0f, 0.5f, 0.0f);
-                TraceLog(LOG_INFO, "Audio peak reached: bebe_1 + bebe_2");
-            }
-        }
-
-        s_laughTimer += dt;
-        // More chaotic: shrinks from 0.65s down to 0.08s
-        float baseInterval = 0.65f - (0.57f * s_laughChaos);
-        if (s_laughTimer >= baseInterval) {
-            s_laughTimer = 0.0f;
-
-            // Heavier bursts: 2 at mid chaos, 3-5 at peak chaos
-            int burst = (s_laughChaos > 0.7f) ? GetRandomValue(3, 5)
-                      : (s_laughChaos > 0.3f) ? 2 : 1;
-
-            for (int i = 0; i < burst; ++i) {
-                int idx = GetRandomValue(0, 2);
-
-                // Shift the spawn center ahead of the player so running forward keeps you inside the chaos
-                float forwardLead = 3.5f + 2.0f * s_laughChaos;
-                float cx = audioCam.position.x + audioFwd.x * forwardLead;
-                float cz = audioCam.position.z + audioFwd.z * forwardLead;
-
-                float angle = (float)GetRandomValue(0, 360) * DEG2RAD;
-                float dist  = (float)GetRandomValue(1, 6);
-                float lx    = cx + cosf(angle) * dist;
-                float ly    = audioCam.position.y + (float)GetRandomValue(-1, 2);
-                float lz    = cz + sinf(angle) * dist;
-
-                // Wider, more unhinged pitch variation as chaos hits 1.0
-                float pitch       = 1.0f + ((float)GetRandomValue(-30, 30) / 100.0f) * s_laughChaos;
-                float pitchJitter = 0.08f + 0.16f * s_laughChaos;
-                Audio_PlayAt3D(s_laughNames[idx], lx, ly, lz, s_laughVolumes[idx], pitch, pitchJitter);
-            }
-
-            // At high chaos, sneak in a close non-spatial laugh so you can never fully outrun them
-            if (s_laughChaos > 0.75f && GetRandomValue(0, 2) == 0) {
-                int idx = GetRandomValue(0, 2);
-                float pan   = (float)GetRandomValue(10, 90) / 100.0f;
-                float pitch = 1.0f + ((float)GetRandomValue(-25, 25) / 100.0f);
-                Audio_Play(s_laughNames[idx], s_laughVolumes[idx] * 0.75f, pitch, pan, 0.12f);
-            }
-        }
-    }
-
-    // Gravel footsteps while walking (WASD)
-    bool isMoving = IsKeyDown(KEY_W) || IsKeyDown(KEY_A) || IsKeyDown(KEY_S) || IsKeyDown(KEY_D);
-    if (isMoving) {
-        s_stepTimer += dt;
-        if (s_stepTimer >= 0.45f) {
-            s_stepTimer = 0.0f;
-            Audio_PlayAt3D("pasos", audioCam.position.x, 0.0f, audioCam.position.z, 0.45f, 1.0f, 0.08f);
-        }
-    } else {
-        s_stepTimer = 0.45f; // ready so the next step plays immediately when walking starts
-    }
-
-    // Distant water drop every 3 seconds from a random direction (louder)
-    s_dropTimer += dt;
-    if (s_dropTimer >= 3.0f) {
-        s_dropTimer = 0.0f;
-        float angle = (float)GetRandomValue(0, 360) * DEG2RAD;
-        float dist  = (float)GetRandomValue(10, 18);
-        float dx    = audioCam.position.x + cosf(angle) * dist;
-        float dy    = audioCam.position.y + (float)GetRandomValue(-1, 2);
-        float dz    = audioCam.position.z + sinf(angle) * dist;
-        Audio_PlayAt3D("gota", dx, dy, dz, 1.50f, 1.0f, 0.08f);
-        TraceLog(LOG_INFO, "Audio drop [gota] at (%.1f, %.1f, %.1f)", dx, dy, dz);
-    }
-
     UpdateFlashlight();
     UpdateSandboxCRT();
 }
 
 // Fixed-timestep simulation (100 Hz): advances physics and syncs level entity transforms.
 static void OnFixedUpdate(float tick) {
+    if (s_pauseMenuOpen) {
+        return;
+    }
+
     ActorKit_UpdateAll(tick);
     SbPlayer_ClearJump();
     PhysicsKit_Step(tick);
@@ -483,11 +400,10 @@ static void OnFixedUpdate(float tick) {
 
 // Renders the 3D sandbox world, level geometry, and debug overlays.
 static void OnRender3D(const Camera &cam) {
-    // This callback also runs for each shadow atlas tile: grid and debug overlays
-    // must not cast shadows.
     const bool shadowPass = Display_IsShadowPass();
 
     WorldKit_Draw();
+    if (s_floor) DrawKit_DrawBox(kFloorPos, QuaternionIdentity(), kFloorHalf, DARKGRAY, false);
     s_level.DrawWithCamera(Display_LightingShader(), cam);
     SbProps_Draw(0);
 #if SANDBOX_ENABLE_PROP_DEV
@@ -502,7 +418,7 @@ static void OnRender3D(const Camera &cam) {
 
 static void OnRender2D() {
 #if SANDBOX_ENABLE_PROP_DEV
-    if (s_devMode) {
+    if (s_devMode && !s_pauseMenuOpen) {
         PropDevKit_Draw2D();
 
         const int pad    = 14;
@@ -515,7 +431,7 @@ static void OnRender2D() {
 
         DrawRectangle(panelX, panelY, panelW, panelH, Color{ 10, 12, 16, 215 });
         DrawRectangleLines(panelX, panelY, panelW, panelH, Color{ 100, 130, 160, 180 });
-        DrawText("DEV TOOLS  [F3] Cerrar", panelX + pad, panelY + 10, 16, SKYBLUE);
+        DrawText("DEV TOOLS [F3]", panelX + pad, panelY + 10, 15, SKYBLUE);
 
         Vector2 mp = GetMousePosition();
         int curY = panelY + 38;
@@ -534,7 +450,6 @@ static void OnRender2D() {
             curY += btnH + 8;
         }
 
-        // Button to toggle shaders on/off (also bound to F6)
         Rectangle shaderBtn{ (float)(panelX + pad), (float)curY, (float)btnW, (float)btnH };
         bool hoverShader = CheckCollisionPointRec(mp, shaderBtn);
         Color baseCol = s_shadersEnabled ? DARKGREEN : DARKGRAY;
@@ -548,11 +463,57 @@ static void OnRender2D() {
     }
 #endif
 
+    if (s_pauseMenuOpen) {
+        int sw = GetScreenWidth();
+        int sh = GetScreenHeight();
+        DrawRectangle(0, 0, sw, sh, Color{ 0, 0, 0, 165 });
+
+        const int panelW = 300;
+        const int panelH = 260;
+        const int panelX = (sw - panelW) / 2;
+        const int panelY = (sh - panelH) / 2;
+        const int pad    = 18;
+        const int btnW   = panelW - pad * 2;
+        const int btnH   = 40;
+
+        DrawRectangle(panelX, panelY, panelW, panelH, Color{ 14, 16, 22, 240 });
+        DrawRectangleLines(panelX, panelY, panelW, panelH, Color{ 120, 140, 170, 200 });
+        DrawText("PAUSA", panelX + panelW / 2 - MeasureText("PAUSA", 22) / 2, panelY + 14, 22, WHITE);
+
+        Vector2 mp = GetMousePosition();
+        auto drawBtn = [&](int y, const char *label, Color base, bool enabled) {
+            Rectangle r{ (float)(panelX + pad), (float)y, (float)btnW, (float)btnH };
+            bool hover = enabled && CheckCollisionPointRec(mp, r);
+            Color col = !enabled ? Color{ 40, 44, 52, 220 }
+                      : hover    ? ColorBrightness(base, 0.25f) : base;
+            DrawRectangleRec(r, col);
+            DrawRectangleLinesEx(r, 1.5f, hover ? WHITE : GRAY);
+            int tw = MeasureText(label, 18);
+            DrawText(label, (int)r.x + (btnW - tw) / 2, (int)r.y + 11, 18, enabled ? WHITE : LIGHTGRAY);
+            return hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
+        };
+
+        int y = panelY + 54;
+        if (drawBtn(y, "Reanudar [ESC]", DARKGREEN, true)) {
+            SetPauseMenu(false);
+        }
+        y += btnH + 10;
+        drawBtn(y, "Volumen (Pronto)", DARKGRAY, false);
+        y += btnH + 10;
+        drawBtn(y, "Controles (Pronto)", DARKGRAY, false);
+        y += btnH + 10;
+        if (drawBtn(y, "Salir del juego", MAROON, true)) {
+            OnShutdown();
+            std::fflush(stdout);
+            _Exit(0);
+        }
+    }
+
     if (s_showShadowAtlas) {
         int size = 280;
-        // Bottom-left, below the Profiler/GPU texts.
         Display_DrawShadowAtlasDebug(20, GetScreenHeight() - size - 30, size);
     }
+
 }
 
 // Cleans up scene entities, level resources, and physics world on shutdown.
@@ -572,8 +533,9 @@ static void OnShutdown() {
     PropDevKit_Shutdown();
     s_devCursorFree = false;
 #endif
-    s_devMode      = false;
-    s_showHitboxes = false;
+    s_devMode       = false;
+    s_pauseMenuOpen = false;
+    s_showHitboxes  = false;
     SbPlayer_Reset();
     SbProps_Clear();
     ActorKit_Clear();        lap("ActorKit");
@@ -599,3 +561,5 @@ const Scene *Sandbox_GetScene() {
     scene.getCamera     = GetCamera;
     return &scene;
 }
+
+static SceneRegistrar s_registerSandbox("sandbox", "Sandbox", Sandbox_GetScene);

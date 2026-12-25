@@ -26,7 +26,7 @@ The goals are simple:
 - **Levels** in a simple text format (`.lvl`), batched into chunks for fast drawing.
 - **World building kits** in `game/tools/`: `WorldKit`, `PhysicsKit`, `MeshKit` and `DrawKit` (floors, walls, ramps, stairs, zones, meshes with collision, materials and textures).
 - **Text-file configuration** in `Configs/` (window, display, audio, HUD, input).
-- **Editor** (work in progress): a web editor in `mEngine-editor/`, packaged with Tauri (`src-tauri/`).
+- **Editor** (work in progress): a native desktop editor built with [Dear ImGui](https://github.com/ocornut/imgui) on top of raylib.
 - **One Makefile** that compiles everything it finds in `engine/` and `game/`.
 
 ---
@@ -34,45 +34,47 @@ The goals are simple:
 ## Quick start
 
 ```bash
-# 1. Clone WITH the dependencies (raylib, Jolt, SoLoud)
-git clone --recurse-submodules https://github.com/elnewbye/Minimal-Engine.git
+git clone https://github.com/elnewbye/Minimal-Engine.git
 cd Minimal-Engine/src      # the engine lives in src/
 
-# Already cloned without --recurse-submodules? Run this instead:
-git submodule update --init --recursive
+# 1. Install the system packages (see the list for your OS below)
 
-# 2. Install the system packages (see the list for your OS below)
+# 2. Download the libraries into third_party/ (only the missing ones)
+make deps
 
-# 3. Build and run
+# 3. Build and run the game
 make run
+
+# 4. Build and open the editor (Linux)
+make editor
 ```
 
 The first build takes a while because it compiles raylib, Jolt and SoLoud once. After that, only your own code is rebuilt.
 
-> Run `make` and the game **from `src/`**, because `Configs/`, `scripts/` and the level files are loaded with relative paths. `make run` already does this.
+> Run `make`, the game and the editor **from `src/`**, because `Configs/`, `scripts/` and the level files are loaded with relative paths.
 
 ---
 
 ## Requirements
 
-You need a C++17 compiler, `make`, `cmake` (used to build Jolt), `git`, `pkg-config` and the Lua 5.4 development files. raylib, Jolt and SoLoud come with the project as submodules in `src/third_party/`.
+You need a C++17 compiler, `make`, `cmake` (used to build Jolt), `git`, `pkg-config` and the Lua 5.4 development files. The C++ libraries are downloaded into `src/third_party/` by `make deps`. The editor also uses `zip` to export projects and `bash` for its terminal.
 
 **Debian / Ubuntu**
 ```bash
-sudo apt install build-essential git cmake pkg-config liblua5.4-dev \
+sudo apt install build-essential git cmake zip pkg-config liblua5.4-dev \
   libgl1-mesa-dev libglu1-mesa-dev libx11-dev libxrandr-dev libxi-dev \
   libxcursor-dev libxinerama-dev libasound2-dev
 ```
 
 **Fedora**
 ```bash
-sudo dnf install gcc-c++ make cmake git pkgconf-pkg-config lua-devel \
+sudo dnf install gcc-c++ make cmake git zip pkgconf-pkg-config lua-devel \
   mesa-libGL-devel libX11-devel libXrandr-devel libXi-devel libXcursor-devel libXinerama-devel
 ```
 
 **Arch**
 ```bash
-sudo pacman -S base-devel git cmake lua mesa libx11 libxrandr libxi libxcursor libxinerama
+sudo pacman -S base-devel git cmake zip lua mesa libx11 libxrandr libxi libxcursor libxinerama
 ```
 
 **macOS** (Xcode command line tools + Homebrew)
@@ -89,14 +91,20 @@ pacman -S git make mingw-w64-ucrt-x86_64-{gcc,cmake,lua,pkgconf}
 
 ### Where everything lives
 
-| Dependency | Location | How you get it |
+| Dependency | Location | Used by |
 |---|---|---|
-| raylib | `src/third_party/raylib` | git submodule (built automatically) |
-| Jolt Physics | `src/third_party/JoltPhysics` | git submodule (built automatically with CMake) |
-| SoLoud | `src/third_party/soloud` | git submodule (built automatically) |
-| Lua 5.4 | system | package manager (see above) |
+| raylib | `third_party/raylib` | game and editor (built automatically) |
+| Jolt Physics | `third_party/JoltPhysics` | game (built automatically with CMake) |
+| SoLoud | `third_party/soloud` | game (built automatically) |
+| Dear ImGui (`docking` branch) | `third_party/imgui-docking` | editor |
+| rlImGui | `third_party/rlImGui` | editor |
+| ImGuizmo | `third_party/ImGuizmo` | editor |
+| ImGuiColorTextEdit (goossens) | `third_party/TextEditGoossens` | editor |
+| Lua 5.4 | system | game (package manager) |
 
-If you would rather use a raylib that is already installed on your system, skip `third_party/raylib`, or point to your own copy with `make RAYLIB_DIR=/path/to/raylib`.
+Build output goes to `build/`. For example, `build/soloud-native/` mirrors SoLoud's source tree but only holds compiled objects and `libsoloud.a`. It is safe to delete and should not be committed.
+
+If you would rather use your own raylib, run `make RAYLIB_DIR=/path/to/raylib`.
 
 ---
 
@@ -105,6 +113,8 @@ If you would rather use a raylib that is already installed on your system, skip 
 Run these from `src/`:
 
 ```bash
+make deps             # download missing libraries into third_party/
+make editor           # build and open the editor (same as make medit)
 make                  # release build (-O3, LTO)
 make run              # build and run
 make DEBUG=1          # debug symbols, no LTO  (binary: mEngine-debug)
@@ -139,6 +149,22 @@ If you install [`ccache`](https://ccache.dev/) and/or [`mold`](https://github.co
 
 ---
 
+## Editor
+
+Open it with `make editor` (Linux). It starts in full screen on the **Projects** screen, where you can browse folders, create or open a project, choose its scene and export it as a ZIP.
+
+Inside the editor you get a 2D map next to a 3D view with move, rotate and scale gizmos, an object list and inspector, a code editor and a built-in terminal (simple: no full-screen programs such as `vim` or `htop`).
+
+| Key | Action |
+|---|---|
+| `F1` / `F2` / `F3` | Scene / Code / Console |
+| `F4` | Projects screen |
+| `F5` | Build and run |
+| `F11` | Toggle full screen |
+| `Ctrl+S` | Save |
+
+---
+
 ## Project layout
 
 ```
@@ -153,21 +179,15 @@ Inside `src/`:
 
 ```
 engine/            Core systems
-  core/            Math, memory arenas, settings, input, profiler
-  physics/         Jolt wrapper (PhysicsWorld)
-  render/          Display, levels, noise
-  audio/           Audio engine (SoLoud)
-  scripting/       Lua bindings and hot reload
-game/              Game layer
-  tools/           WorldKit, PhysicsKit, MeshKit, DrawKit
+game/              Game layer (tools/: WorldKit, PhysicsKit, MeshKit, DrawKit)
+editor/            Desktop editor (Dear ImGui + raylib)
 scripts/           Lua gameplay scripts
 Configs/           Text configuration files
-bldings/           Levels (.lvl) and 3D models
-resources/         Sounds and other assets
+Levels/            Levels
 Textures/          Textures
-mEngine-editor/    Web editor (work in progress)
-src-tauri/         Desktop wrapper for the editor
-third_party/       raylib, JoltPhysics, SoLoud (git submodules)
+Models/            3D models
+resources/         Sounds, shaders and other assets
+third_party/       Libraries downloaded by make deps
 Minimal.cpp        Entry point
 ```
 
@@ -197,36 +217,28 @@ Tunable values, input, HUD and audio are exposed to Lua as tables. See the files
 | Problem | Fix |
 |---|---|
 | `lua.hpp: No such file or directory` | Install the Lua 5.4 development package (see Requirements). |
-| `libJolt.a` not found | Run `make jolt`. Make sure the submodules were downloaded: `git submodule update --init --recursive`. |
+| `libJolt.a` not found | Run `make jolt`. Make sure it was downloaded: `make deps`. |
 | Crash or *Illegal instruction* on an older CPU | Rebuild with `make distclean && make ISA=baseline`. |
 | Strange physics crashes after changing flags | Jolt and the game must be built with the **same** flags. The Makefile reads them from Jolt's `flags.make`. Run `make distclean` and rebuild. |
 | raylib errors about missing symbols or different versions | Use the bundled raylib (`third_party/raylib`) and avoid keeping a different `raylib.h` in the project root. |
 | Black screen or wrong GPU on a laptop with NVIDIA | `make run` uses the dedicated GPU when it detects one. Force it with `PRIME=1` or disable it with `PRIME=0`. |
-| `raymath.h` or `rlgl.h: No such file or directory` | These headers live in raylib's source (`third_party/raylib/src`). Make sure the submodule was downloaded (`git submodule update --init --recursive`); the Makefile then uses it automatically. Remove any broken symlink or stray copy in the project (for example a `raymath.h` pointing to `/usr/include/raymath.h`). To use a raylib somewhere else: `make RAYLIB_DIR=/path/to/raylib`. As a last resort: `make CXXFLAGS_EXTRA="-I/path/to/raylib/src"`. |
+| `raymath.h` or `rlgl.h: No such file or directory` | These headers live in raylib's source (`third_party/raylib/src`). Make sure it was downloaded (`make deps`); the Makefile then uses it automatically. Remove any broken symlink or stray copy in the project (for example a `raymath.h` pointing to `/usr/include/raymath.h`). To use a raylib somewhere else: `make RAYLIB_DIR=/path/to/raylib`. As a last resort: `make CXXFLAGS_EXTRA="-I/path/to/raylib/src"`. |
 | `E: Unable to locate package libraylib-dev` | Debian and Ubuntu do not package raylib under that name, and you do not need it: the Makefile builds the bundled raylib in `third_party/raylib` by itself. To use your own copy, build it with `make -C /path/to/raylib/src PLATFORM=PLATFORM_DESKTOP RAYLIB_LIBTYPE=STATIC` (this produces `libraylib.a`) and then run `make RAYLIB_DIR=/path/to/raylib`. |
 | `/usr/bin/ld: cannot find -lraylib` | `libraylib.a` is missing. With the bundled raylib the Makefile builds it automatically on the first `make`. If you use your own copy (`RAYLIB_DIR=...`), build it first so that `$(RAYLIB_DIR)/src/libraylib.a` exists. |
+| Editor build cannot find an ImGui, rlImGui, ImGuizmo or TextEditor file | Run `make deps`. |
 | `make: warning: Clock skew detected` | Some files have a modification time in the future (common after extracting an archive made on another machine), so `make` may skip rebuilding. Run `find . -type f -exec touch {} +` and then `make clean && make`. |
 
 Run `make info` and include its output when you report a build problem.
 
 ---
 
-## For maintainers: adding the dependencies the first time
+## For maintainers: pinning versions
 
-If `third_party/` is not set up as submodules yet, run this once from `src/` and commit the result:
+`make deps` downloads the latest version of each library and never updates a folder that already exists. These libraries change their APIs between releases, so note the versions you develop against:
 
 ```bash
-cd src
-git submodule add https://github.com/raysan5/raylib.git       third_party/raylib
-git submodule add https://github.com/jrouwe/JoltPhysics.git   third_party/JoltPhysics
-git submodule add https://github.com/jarikomppa/soloud.git    third_party/soloud
-
-# Pin each dependency to the version you develop against (tag or commit):
-git -C third_party/JoltPhysics checkout <tag-or-commit>
-git add third_party && git commit -m "Pin third-party dependencies"
+for d in third_party/*/; do echo "$d $(git -C "$d" rev-parse --short HEAD)"; done
 ```
-
-Pinning matters: Jolt and raylib change their APIs between releases, so everyone should build against the same versions.
 
 ---
 

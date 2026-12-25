@@ -44,7 +44,7 @@ uint32_t SbProps_SpawnDynamic(PhysBodyKind shapeKind, Vector3 pos, Vector3 halfE
     desc.rotDeg      = { 15.0f, 25.0f, 10.0f };
     desc.vel         = { 0.0f, 0.0f, 0.0f };
     desc.mass        = mass;
-    desc.friction    = 0.6f;
+    desc.friction    = 0.8f;
     desc.restitution = 0.15f;
 
     switch (shapeKind) {

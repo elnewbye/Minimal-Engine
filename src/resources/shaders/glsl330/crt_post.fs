@@ -10,23 +10,23 @@ uniform vec4 colDiffuse;
 
 uniform float uTime = 0.0;
 uniform float uFisheyeStrength    = 0.0;   // [0.0 .. 1.0] 0.0 = sin doblar bordes
-uniform float uVhsStrength        = 0.45;  // [0.0 .. 1.5] línea de tracking y textura VHS
-uniform float uAberrationStrength = 1.5;   // [0.0 .. 5.0] separación RGB muy leve
-uniform float uBlurStrength       = 0.30;  // [0.0 .. 3.0] suavizado ligero de cinta
-uniform float uNoiseStrength      = 0.075; // [0.0 .. 0.3] grano de cámara casera
-uniform float uVignetteStrength   = 0.8;   // [0.0 .. 1.0]
+uniform float uVhsStrength        = 0.035; // [0.0 .. 1.5] línea de tracking y textura VHS
+uniform float uAberrationStrength = .75;   // [0.0 .. 5.0] separación RGB muy leve
+uniform float uBlurStrength       = 0.20;  // [0.0 .. 3.0] suavizado ligero de cinta
+uniform float uNoiseStrength      = 0.025; // [0.0 .. 0.3] grano de cámara casera
+uniform float uVignetteStrength   = 0.8;   // [0.0 .. 1.0] oscurecimiento de bordes/esquinas
 uniform float uScanlineStrength   = 0.092; // [0.0 .. 1.0] líneas horizontales
-uniform float uDistortionStrength = 0.07;  // [0.0 .. 1.0] micro-onda VHS
-uniform float uGhostStrength      = 0.04;  // [0.0 .. 0.3] eco/ghosting
+uniform float uDistortionStrength = 0.06;  // [0.0 .. 1.0] micro-onda VHS
+uniform float uGhostStrength      = 0.02;  // [0.0 .. 0.3] eco/ghosting
 uniform float uFlickerStrength    = 0.009; // [0.0 .. 0.1] parpadeo leve
 
 // Saturación y bloom más marcados en luces
 uniform float uLightSaturation    = 0.35;  // [0.0 .. 2.5] saturación en zonas iluminadas
-uniform float uLightBloom         = 0.22;  // [0.0 .. 2.0] sangrado/halo en luces brillantes
+uniform float uLightBloom         = 0.15;  // [0.0 .. 2.0] sangrado/halo en luces brillantes
 
 // Oscuridad fuerte: se ve mucho menos fuera de la luz directa
-uniform float uDarkThreshold    = 0.62;  // [0.05 .. 0.95] sube este valor para ocultar más escena
-uniform float uMinDarkFloor     = 0.0;   // [0.0 .. 0.1] 0.0 = negro puro en zonas sin luz
+uniform float uDarkThreshold      = 0.62;  // [0.05 .. 0.95] sube este valor para ocultar más escena
+uniform float uMinDarkFloor       = 0.0;   // [0.0 .. 0.1] 0.0 = negro puro en zonas sin luz
 
 float rand(vec2 co) {
     return fract(sin(dot(co, vec2(12.9898, 78.233))) * 43758.5453);
@@ -158,6 +158,11 @@ void main() {
     // Flicker muy leve
     float flicker = 1.0 + uFlickerStrength * (sin(uTime * 42.0) + (rand(vec2(uTime * 10.0, 0.0)) - 0.5));
     col *= flicker;
+
+    // Viñeta en las esquinas/bordes
+    float dist = length(fragTexCoord - 0.5) * 1.41421356;
+    float vignette = smoothstep(0.35, 1.05, dist);
+    col *= 1.0 - vignette * clamp(uVignetteStrength, 0.0, 1.0);
 
     vec4 tint = fragColor * colDiffuse;
     finalColor = vec4(clamp(col, 0.0, 1.0) * tint.rgb, tint.a);

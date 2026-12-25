@@ -457,13 +457,19 @@ uint32_t MeshKit_Spawn(const MeshKitDesc &desc) {
     entry.desc   = desc;
     entry.active = true;
 
+    // material nullptr o "" = no forzar un material único: el modelo se dibuja con TODOS los materiales
+    // que trae su .mtl (multi-material). Solo un nombre explícito sustituye los del modelo.
+    if (entry.desc.material && entry.desc.material[0] == '\0') {
+        entry.desc.material = nullptr;
+    }
+
     entry.worldPieceId = WorldKit_AddMesh(
         desc.name ? desc.name : "mesh_kit_piece",
         desc.modelPath,
         desc.pos.x, desc.pos.y, desc.pos.z,
         desc.scale.x, desc.scale.y, desc.scale.z,
         desc.staticBody,
-        desc.material,
+        entry.desc.material,
         false
     );
 

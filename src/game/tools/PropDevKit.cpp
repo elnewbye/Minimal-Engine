@@ -25,29 +25,30 @@ enum class AxisLock { None = 0, OnlyX, OnlyY, OnlyZ, FixX, FixY, FixZ };
 // Calcula la posición del panel a la derecha para no encimarse con los FPS / Profiler.
 static Rectangle GetPanelRect() {
     const float w = 292.0f;
-    const float h = 356.0f;
+    const float h = 388.0f;
     return { (float)GetScreenWidth() - w - 16.0f, 16.0f, w, h };
 }
 
 struct DevState {
-    bool                                 initialized     = false;
-    bool                                 enabled         = true;
-    PropDevKitConfig                     cfg{};
-    uint32_t                             selectedPropId  = 0;
-    int                                  shapeIndex      = 1; // 0: Box, 1: Cylinder, 2: Sphere, 3: Capsule
-    int                                  texIndex        = 0;
-    int                                  colorIndex      = 0;
-    bool                                 draggingProp    = false;
-    float                                dragDistance    = 5.0f;
-    AxisLock                             axisLock        = AxisLock::None;
-    Vector3                              dragStartPos    = { 0.0f, 0.0f, 0.0f };
-    Vector3                              dragGrabOffset  = { 0.0f, 0.0f, 0.0f };
-    bool                                 dragOffsetReady = false;
-    char                                 statusMsg[128]  = "Ready";
-    float                                statusTimer     = 0.0f;
-    std::vector<std::string>             texturePresets;
-    std::unordered_map<uint32_t, uint32_t> spotLights; // propId -> LightKit ID (Spot or Directional)
-    std::unordered_map<uint32_t, int>      lightModes; // propId -> 0: OFF, 1: SPOT, 2: DIR, 3: POINT
+    bool                                   initialized     = false;
+    bool                                   enabled         = true;
+    PropDevKitConfig                       cfg{};
+    uint32_t                               selectedPropId  = 0;
+    int                                    shapeIndex      = 1; // 0: Box, 1: Cylinder, 2: Sphere, 3: Capsule
+    int                                    texIndex        = 0;
+    int                                    colorIndex      = 0;
+    bool                                   draggingProp    = false;
+    float                                  dragDistance    = 5.0f;
+    AxisLock                               axisLock        = AxisLock::None;
+    Vector3                                dragStartPos    = { 0.0f, 0.0f, 0.0f };
+    Vector3                                dragGrabOffset  = { 0.0f, 0.0f, 0.0f };
+    bool                                   dragOffsetReady = false;
+    char                                   statusMsg[128]  = "Ready";
+    float                                  statusTimer     = 0.0f;
+    std::vector<std::string>               texturePresets;
+    std::unordered_map<uint32_t, uint32_t> spotLights;       // propId -> LightKit ID (Spot, Directional or Point)
+    std::unordered_map<uint32_t, int>      lightModes;       // propId -> 0: OFF, 1: SPOT, 2: DIR, 3: POINT
+    std::unordered_map<uint32_t, float>    lightIntensities; // propId -> 0.1f .. 3.0f
 };
 
 static DevState s_dev;
@@ -68,6 +69,28 @@ static const Color kColorPresets[] = {
     RAYWHITE
 };
 static constexpr int kColorPresetCount = sizeof(kColorPresets) / sizeof(kColorPresets[0]);
+
+// Scales an RGB color by intensity, clamping each channel to 255.
+static Color ScaleLightColor(Color c, float intensity) {
+    float k = std::max(0.0f, intensity);
+    auto ch = [k](unsigned char v) {
+        return static_cast<unsigned char>(std::min(255.0f, static_cast<float>(v) * k));
+    };
+    return Color{ ch(c.r), ch(c.g), ch(c.b), 255 };
+}
+
+// Applies the prop's current color and intensity to its attached LightKit light.
+static void ApplyLightColorAndIntensity(uint32_t propId) {
+    const PropKitInstance *p = PropKit_GetById(propId);
+    if (!p || !p->active) return;
+    float intensity = s_dev.lightIntensities.count(propId) ? s_dev.lightIntensities[propId] : 1.0f;
+    Color finalCol = ScaleLightColor(p->desc.color, intensity);
+    auto it = s_dev.spotLights.find(propId);
+    if (it != s_dev.spotLights.end()) {
+        LightKit_SetColor(it->second, finalCol);
+        LightKit_SyncAll();
+    }
+}
 
 // Converts a C string to lowercase in a new std::string.
 static std::string ToLowerStr(const char *s) {
@@ -112,7 +135,7 @@ static void DestroySpotForProp(uint32_t propId) {
     }
 }
 
-// Rebinds an existing LightKit handle and mode when a prop is recreated with a new ID.
+// Rebinds an existing LightKit handle, mode, and intensity when a prop is recreated with a new ID.
 static void RebindSpotPropId(uint32_t oldId, uint32_t newId) {
     auto it = s_dev.spotLights.find(oldId);
     if (it != s_dev.spotLights.end()) {
@@ -126,6 +149,12 @@ static void RebindSpotPropId(uint32_t oldId, uint32_t newId) {
         s_dev.lightModes.erase(modeIt);
         s_dev.lightModes[newId] = mode;
     }
+    auto intIt = s_dev.lightIntensities.find(oldId);
+    if (intIt != s_dev.lightIntensities.end()) {
+        float intensity = intIt->second;
+        s_dev.lightIntensities.erase(intIt);
+        s_dev.lightIntensities[newId] = intensity;
+    }
 }
 
 // Destroys all LightKit lights owned by PropDevKit.
@@ -135,6 +164,7 @@ static void ClearAllSpotLights() {
     }
     s_dev.spotLights.clear();
     s_dev.lightModes.clear();
+    s_dev.lightIntensities.clear();
 }
 
 // Scans the textures folder and populates sorted texture presets starting with default/none.
@@ -398,13 +428,15 @@ static LevelEntity BuildEntityFromProp(const PropKitInstance &p) {
         std::max(0.1f, p.desc.halfExtents.y * 2.0f),
         std::max(0.1f, p.desc.halfExtents.z * 2.0f)
     };
-    ent.color = p.desc.color;
     int mode = s_dev.lightModes[p.id];
+    float intensity = s_dev.lightIntensities.count(p.id) ? s_dev.lightIntensities[p.id] : 1.0f;
+    ent.color = (mode != 0) ? ScaleLightColor(p.desc.color, intensity) : p.desc.color;
+
     if (mode == 1) {
         ent.surfaceTag = "prop_spot";
     } else if (mode == 2) {
         ent.surfaceTag = "prop_dir";
-    } else if (mode == 3 || (p.desc.emitsLight && p.desc.lightEnabled)) {
+    } else if (mode == 3) {
         ent.surfaceTag = "prop_light";
     } else {
         ent.surfaceTag = "prop";
@@ -430,6 +462,7 @@ void PropDevKit_Init(const PropDevKitConfig &cfg) {
     s_dev.draggingProp = false;
     s_dev.spotLights.clear();
     s_dev.lightModes.clear();
+    s_dev.lightIntensities.clear();
     s_dev.initialized = true;
     ScanTexturePresets();
     PropKit_Init();
@@ -472,25 +505,38 @@ void PropDevKit_SelectProp(uint32_t propId) {
 // Spawns a prop of the given shape at pos with optional light emission and selects it.
 uint32_t PropDevKit_SpawnShape(PhysBodyKind kind, Vector3 pos, bool emitsLight, bool pinned) {
     PropKitDesc desc{};
-    desc.name         = GetShapeLabel(kind);
+    desc.name         = emitsLight ? "LIGHT_NODE" : GetShapeLabel(kind);
     desc.kind         = kind;
-    desc.motion       = pinned ? PhysMotionType::Static : PhysMotionType::Dynamic;
+    desc.motion       = (pinned || emitsLight) ? PhysMotionType::Static : PhysMotionType::Dynamic;
     desc.pos          = pos;
-    desc.halfExtents  = { 0.5f, 0.6f, 0.5f };
-    if (emitsLight) desc.halfExtents = { 0.25f, 0.25f, 0.25f };
-    desc.color        = emitsLight ? GOLD : s_dev.cfg.defaultColor;
-    desc.textureFile  = FileExists(kDefaultTexturePath) ? kDefaultTexturePath : nullptr;
+    desc.halfExtents  = emitsLight ? Vector3{ 0.18f, 0.18f, 0.18f } : Vector3{ 0.5f, 0.6f, 0.5f };
+    desc.color        = emitsLight ? Color{ 255, 225, 150, 0 } : s_dev.cfg.defaultColor;
+    desc.textureFile  = (!emitsLight && FileExists(kDefaultTexturePath)) ? kDefaultTexturePath : nullptr;
     desc.interactable = true;
-    desc.emitsLight   = emitsLight;
-    desc.lightEnabled = emitsLight;
+    desc.isSensor     = emitsLight; // sin colisión física para los nodos de luz
+    desc.emitsLight   = false;
+    desc.lightEnabled = false;
     desc.lightColor   = s_dev.cfg.lightColor;
-    desc.lightOffset  = s_dev.cfg.lightOffset;
+    desc.lightOffset  = emitsLight ? Vector3{ 0.0f, 0.0f, 0.0f } : s_dev.cfg.lightOffset;
 
     uint32_t id = PropKit_Spawn(desc);
     if (id != 0) {
         s_dev.selectedPropId = id;
         s_dev.lightModes[id] = emitsLight ? 3 : 0;
-        SetStatus("Spawn %s (#%u)%s%s", desc.name, id, emitsLight ? " [LIGHT]" : "", pinned ? " [PINNED]" : "");
+        s_dev.lightIntensities[id] = 1.0f;
+        if (emitsLight) {
+            LightKitDesc ldesc{};
+            ldesc.type     = LightKitType::Point;
+            ldesc.position = pos;
+            ldesc.color    = ScaleLightColor(desc.color, 1.0f);
+            ldesc.enabled  = true;
+            uint32_t lid = LightKit_Create(ldesc);
+            if (lid != 0) {
+                s_dev.spotLights[id] = lid;
+                LightKit_SyncAll();
+            }
+        }
+        SetStatus("Spawn %s (#%u)%s", desc.name, id, emitsLight ? " [NO-COLL]" : (pinned ? " [PINNED]" : ""));
     }
     return id;
 }
@@ -510,7 +556,6 @@ bool PropDevKit_TogglePinSelected() {
     nextDesc.motion = pin ? PhysMotionType::Static : PhysMotionType::Dynamic;
     nextDesc.pos = p->pos;
     Vector3 keepRot = p->rotDeg;
-    bool keepLight = PropKit_IsLightEnabled(oldId);
 
     PropKit_Destroy(oldId);
     uint32_t newId = PropKit_Spawn(nextDesc);
@@ -518,13 +563,14 @@ bool PropDevKit_TogglePinSelected() {
         RebindSpotPropId(oldId, newId);
         s_dev.selectedPropId = newId;
         PropKit_SetTransform(newId, nextDesc.pos, keepRot);
-        PropKit_SetLightEnabled(newId, keepLight);
+        ApplyLightColorAndIntensity(newId);
         LightKit_SyncAll();
         SetStatus("Prop #%u %s", newId, pin ? "PINNED (static)" : "released (dynamic)");
         return true;
     }
     DestroySpotForProp(oldId);
     s_dev.lightModes.erase(oldId);
+    s_dev.lightIntensities.erase(oldId);
     return false;
 }
 
@@ -537,15 +583,34 @@ bool PropDevKit_ToggleSelectedLight() {
     const PropKitInstance *p = PropKit_GetById(s_dev.selectedPropId);
     if (!p || !p->active) return false;
 
-    bool nextState = !PropKit_IsLightEnabled(p->id);
-    if (nextState) {
-        DestroySpotForProp(p->id);
+    bool isOn = (s_dev.lightModes[p->id] == 3) || (s_dev.spotLights.count(p->id) > 0);
+    DestroySpotForProp(p->id);
+    PropKit_SetLightEnabled(p->id, false);
+
+    if (!isOn) {
+        float intensity = s_dev.lightIntensities.count(p->id) ? s_dev.lightIntensities[p->id] : 1.0f;
+        LightKitDesc ldesc{};
+        ldesc.type     = LightKitType::Point;
+        ldesc.position = p->desc.isSensor ? p->pos : Vector3Add(p->pos, s_dev.cfg.lightOffset);
+        ldesc.color    = ScaleLightColor(p->desc.color, intensity);
+        ldesc.enabled  = true;
+        uint32_t lid = LightKit_Create(ldesc);
+        if (lid != 0) {
+            s_dev.spotLights[p->id] = lid;
+            s_dev.lightModes[p->id] = 3;
+            LightKit_SyncAll();
+            SetStatus("Prop #%u light: POINT ON", p->id);
+            return true;
+        }
+        s_dev.lightModes[p->id] = 0;
+        SetStatus("No free light slots");
+        return false;
     }
-    PropKit_SetLightEnabled(p->id, nextState);
-    s_dev.lightModes[p->id] = nextState ? 3 : 0;
+
+    s_dev.lightModes[p->id] = 0;
     LightKit_SyncAll();
-    SetStatus("Prop #%u light: %s", p->id, nextState ? "POINT ON" : "OFF");
-    return nextState;
+    SetStatus("Prop #%u light: OFF", p->id);
+    return false;
 }
 
 // Cycles the selected prop's light mode with K: SPOT -> DIR -> POINT -> OFF.
@@ -565,31 +630,28 @@ bool PropDevKit_ToggleSelectedSpot() {
         PropKit_SetLightEnabled(p->id, false);
     }
 
-    if (nextMode == 1 || nextMode == 2) {
+    if (nextMode == 1 || nextMode == 2 || nextMode == 3) {
+        float intensity = s_dev.lightIntensities.count(p->id) ? s_dev.lightIntensities[p->id] : 1.0f;
         LightKitDesc desc{};
-        desc.type     = (nextMode == 1) ? LightKitType::Spot : LightKitType::Directional;
-        desc.position = Vector3Add(p->pos, s_dev.cfg.lightOffset);
-        desc.target   = ComputePropSpotTarget(desc.position, p->rotDeg);
-        desc.color    = s_dev.cfg.lightColor;
+        desc.type     = (nextMode == 1) ? LightKitType::Spot
+                      : (nextMode == 2) ? LightKitType::Directional
+                                        : LightKitType::Point;
+        desc.position = p->desc.isSensor ? p->pos : Vector3Add(p->pos, s_dev.cfg.lightOffset);
+        desc.target   = (nextMode == 3) ? Vector3{ 0.0f, 0.0f, 0.0f } : ComputePropSpotTarget(desc.position, p->rotDeg);
+        desc.color    = ScaleLightColor(p->desc.color, intensity);
         desc.enabled  = true;
 
         uint32_t lid = LightKit_Create(desc);
         if (lid != 0) {
             s_dev.spotLights[p->id] = lid;
             LightKit_SyncAll();
-            SetStatus("Prop #%u: %s (Q/E aim)", p->id, (nextMode == 1) ? "SPOT" : "DIR");
+            SetStatus("Prop #%u: %s", p->id,
+                      (nextMode == 1) ? "SPOT (Q/E aim)" : (nextMode == 2) ? "DIR (Q/E aim)" : "POINT");
             return true;
         }
         s_dev.lightModes[p->id] = 0;
         SetStatus("No free light slots");
         return false;
-    }
-
-    if (nextMode == 3) {
-        PropKit_SetLightEnabled(p->id, true);
-        LightKit_SyncAll();
-        SetStatus("Prop #%u: POINT", p->id);
-        return true;
     }
 
     LightKit_SyncAll();
@@ -614,7 +676,6 @@ bool PropDevKit_ScaleSelected(float factor) {
     nextDesc.pos = p->pos;
 
     Vector3 keepRot = p->rotDeg;
-    bool keepLight = PropKit_IsLightEnabled(oldId);
 
     PropKit_Destroy(oldId);
     uint32_t newId = PropKit_Spawn(nextDesc);
@@ -622,7 +683,7 @@ bool PropDevKit_ScaleSelected(float factor) {
         RebindSpotPropId(oldId, newId);
         s_dev.selectedPropId = newId;
         PropKit_SetTransform(newId, nextDesc.pos, keepRot);
-        PropKit_SetLightEnabled(newId, keepLight);
+        ApplyLightColorAndIntensity(newId);
         LightKit_SyncAll();
         SetStatus("Size #%u: %.1fx%.1fx%.1f",
                   newId,
@@ -633,6 +694,7 @@ bool PropDevKit_ScaleSelected(float factor) {
     }
     DestroySpotForProp(oldId);
     s_dev.lightModes.erase(oldId);
+    s_dev.lightIntensities.erase(oldId);
     return false;
 }
 
@@ -673,7 +735,6 @@ bool PropDevKit_CycleSelectedTexture() {
     nextDesc.textureFile = !texStr.empty() ? texStr.c_str() : kDefaultTexturePath;
     nextDesc.pos = p->pos;
     Vector3 keepRot = p->rotDeg;
-    bool keepLight = PropKit_IsLightEnabled(oldId);
 
     PropKit_Destroy(oldId);
     uint32_t newId = PropKit_Spawn(nextDesc);
@@ -681,13 +742,14 @@ bool PropDevKit_CycleSelectedTexture() {
         RebindSpotPropId(oldId, newId);
         s_dev.selectedPropId = newId;
         PropKit_SetTransform(newId, nextDesc.pos, keepRot);
-        PropKit_SetLightEnabled(newId, keepLight);
+        ApplyLightColorAndIntensity(newId);
         LightKit_SyncAll();
         SetStatus("Tex #%u: %s", newId, !texStr.empty() ? texStr.c_str() : "default (a.png)");
         return true;
     }
     DestroySpotForProp(oldId);
     s_dev.lightModes.erase(oldId);
+    s_dev.lightIntensities.erase(oldId);
     return false;
 }
 
@@ -708,7 +770,6 @@ bool PropDevKit_CycleSelectedColor() {
     nextDesc.color = nextCol;
     nextDesc.pos = p->pos;
     Vector3 keepRot = p->rotDeg;
-    bool keepLight = PropKit_IsLightEnabled(oldId);
 
     PropKit_Destroy(oldId);
     uint32_t newId = PropKit_Spawn(nextDesc);
@@ -716,13 +777,14 @@ bool PropDevKit_CycleSelectedColor() {
         RebindSpotPropId(oldId, newId);
         s_dev.selectedPropId = newId;
         PropKit_SetTransform(newId, nextDesc.pos, keepRot);
-        PropKit_SetLightEnabled(newId, keepLight);
+        ApplyLightColorAndIntensity(newId);
         LightKit_SyncAll();
         SetStatus("Color #%u updated", newId);
         return true;
     }
     DestroySpotForProp(oldId);
     s_dev.lightModes.erase(oldId);
+    s_dev.lightIntensities.erase(oldId);
     return false;
 }
 
@@ -768,6 +830,7 @@ void PropDevKit_Update(float dt, const Camera &cam) {
     }
 
     const bool shiftDown = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
+    const bool ctrlDown  = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
 
     if (IsKeyPressed(KEY_G)) {
         Vector3 fwd = Vector3Normalize(Vector3Subtract(cam.target, cam.position));
@@ -804,6 +867,21 @@ void PropDevKit_Update(float dt, const Camera &cam) {
         PropDevKit_CycleSelectedColor();
     }
 
+    if (IsKeyPressed(KEY_MINUS) && s_dev.selectedPropId != 0) {
+        float &it = s_dev.lightIntensities[s_dev.selectedPropId];
+        if (it <= 0.0f) it = 1.0f;
+        it = std::clamp(it - 0.2f, 0.1f, 3.0f);
+        ApplyLightColorAndIntensity(s_dev.selectedPropId);
+        SetStatus("Intensity: %.1f", it);
+    }
+    if (IsKeyPressed(KEY_EQUAL) && s_dev.selectedPropId != 0) {
+        float &it = s_dev.lightIntensities[s_dev.selectedPropId];
+        if (it <= 0.0f) it = 1.0f;
+        it = std::clamp(it + 0.2f, 0.1f, 3.0f);
+        ApplyLightColorAndIntensity(s_dev.selectedPropId);
+        SetStatus("Intensity: %.1f", it);
+    }
+
     if (IsKeyPressed(KEY_RIGHT_BRACKET)) {
         PropDevKit_ScaleSelected(1.2f);
     }
@@ -813,15 +891,29 @@ void PropDevKit_Update(float dt, const Camera &cam) {
 
     float wheel = GetMouseWheelMove();
     if (std::fabs(wheel) > 0.01f && s_dev.selectedPropId != 0) {
-        PropDevKit_ScaleSelected(wheel > 0.0f ? 1.15f : 0.85f);
+        if (shiftDown || s_dev.draggingProp) {
+            // Estilo Physgun (Garry's Mod): acerca o aleja el objeto agarrado
+            s_dev.dragDistance = std::clamp(s_dev.dragDistance + wheel * 0.75f, 1.0f, 50.0f);
+            s_dev.dragOffsetReady = false;
+            SetStatus("Dist: %.1fm", s_dev.dragDistance);
+        } else {
+            PropDevKit_ScaleSelected(wheel > 0.0f ? 1.15f : 0.85f);
+        }
     }
 
+    // Rotación completa: Q/E = Yaw (Y) | Shift+Q/E = Pitch (X) | Ctrl+Q/E = Roll (Z)
+    float rotSpeed = 90.0f * dt;
     if (IsKeyDown(KEY_Q)) {
-        PropDevKit_RotateSelected({ 0.0f, -90.0f * dt, 0.0f });
+        if (shiftDown)     PropDevKit_RotateSelected({ -rotSpeed, 0.0f, 0.0f });
+        else if (ctrlDown) PropDevKit_RotateSelected({ 0.0f, 0.0f, -rotSpeed });
+        else               PropDevKit_RotateSelected({ 0.0f, -rotSpeed, 0.0f });
     }
     if (IsKeyDown(KEY_E)) {
-        PropDevKit_RotateSelected({ 0.0f,  90.0f * dt, 0.0f });
+        if (shiftDown)     PropDevKit_RotateSelected({  rotSpeed, 0.0f, 0.0f });
+        else if (ctrlDown) PropDevKit_RotateSelected({ 0.0f, 0.0f,  rotSpeed });
+        else               PropDevKit_RotateSelected({ 0.0f,  rotSpeed, 0.0f });
     }
+
     if (IsKeyPressed(KEY_R) && s_dev.selectedPropId != 0) {
         const PropKitInstance *p = PropKit_GetById(s_dev.selectedPropId);
         if (p && p->active) {
@@ -834,6 +926,7 @@ void PropDevKit_Update(float dt, const Camera &cam) {
         uint32_t delId = s_dev.selectedPropId;
         DestroySpotForProp(delId);
         s_dev.lightModes.erase(delId);
+        s_dev.lightIntensities.erase(delId);
         PropKit_Destroy(delId);
         s_dev.selectedPropId = 0;
         s_dev.draggingProp = false;
@@ -876,27 +969,50 @@ void PropDevKit_Update(float dt, const Camera &cam) {
 
     MoveSelectedWithCamera(dt, cam);
 
-    // Sync active spot/directional lights with their prop transforms
-    bool spotMoved = false;
+    // Sync active spot/directional/point lights with their prop transforms
+    bool lightMoved = false;
     for (const auto &kv : s_dev.spotLights) {
         const PropKitInstance *p = PropKit_GetById(kv.first);
         if (!p || !p->active) continue;
-        Vector3 lPos = Vector3Add(p->pos, s_dev.cfg.lightOffset);
+        Vector3 lPos = p->desc.isSensor ? p->pos : Vector3Add(p->pos, s_dev.cfg.lightOffset);
         LightKit_SetPosition(kv.second, lPos);
-        LightKit_SetTarget(kv.second, ComputePropSpotTarget(lPos, p->rotDeg));
-        spotMoved = true;
+        if (s_dev.lightModes[kv.first] != 3) {
+            LightKit_SetTarget(kv.second, ComputePropSpotTarget(lPos, p->rotDeg));
+        }
+        lightMoved = true;
     }
-    if (spotMoved) {
+    if (lightMoved) {
         LightKit_SyncAll();
     }
 
     PropKit_Update(dt);
 }
 
-// Draws 3D props with selection highlight and debug outlines.
+// Draws 3D props with selection highlight, debug outlines, and light direction gizmos.
 void PropDevKit_Draw3D() {
     if (!PropDevKit_IsEnabled()) return;
     PropKit_Draw(0, s_dev.selectedPropId, true);
+
+    // Wireframe amarillo + rayo de dirección para nodos de luz y spots/dir
+    for (const auto &kv : s_dev.spotLights) {
+        const PropKitInstance *p = PropKit_GetById(kv.first);
+        if (!p || !p->active) continue;
+        Vector3 lPos = p->desc.isSensor ? p->pos : Vector3Add(p->pos, s_dev.cfg.lightOffset);
+        if (s_dev.lightModes[kv.first] != 3) {
+            Vector3 target = ComputePropSpotTarget(lPos, p->rotDeg);
+            Vector3 dir = Vector3Normalize(Vector3Subtract(target, lPos));
+            DrawLine3D(lPos, Vector3Add(lPos, Vector3Scale(dir, 2.5f)), YELLOW);
+        }
+        DrawSphereWires(lPos, 0.18f, 6, 6, GOLD);
+    }
+
+    size_t count = PropKit_Count();
+    for (size_t i = 0; i < count; ++i) {
+        const PropKitInstance *p = PropKit_Get(i);
+        if (!p || !p->active || !p->desc.isSensor) continue;
+        Color col = (p->id == s_dev.selectedPropId) ? LIME : GOLD;
+        DrawSphereWires(p->pos, 0.22f, 6, 6, col);
+    }
 }
 
 // Draws the 2D Prop Dev Kit control panel, buttons, selection readout, and status text.
@@ -918,12 +1034,13 @@ void PropDevKit_Draw2D() {
     if (sel) {
         int mode = s_dev.lightModes[sel->id];
         bool pinned = (sel->desc.motion == PhysMotionType::Static);
+        float intensity = s_dev.lightIntensities.count(sel->id) ? s_dev.lightIntensities[sel->id] : 1.0f;
         const char *lStr = (mode == 1) ? "SPOT"
                          : (mode == 2) ? "DIR"
-                         : (mode == 3 || PropKit_IsLightEnabled(sel->id)) ? "POINT"
+                         : (mode == 3) ? "POINT"
                          : "OFF";
-        DrawText(TextFormat("Sel: #%u | K: %s | %s", sel->id, lStr, pinned ? "PINNED" : "free"),
-                 (int)px + 10, (int)py + 46, 14, (mode != 0 || PropKit_IsLightEnabled(sel->id)) ? GOLD : LIGHTGRAY);
+        DrawText(TextFormat("Sel: #%u | %s %.1f | %s", sel->id, lStr, intensity, pinned ? "PIN" : "free"),
+                 (int)px + 10, (int)py + 46, 14, (mode != 0) ? GOLD : LIGHTGRAY);
     } else {
         DrawText("Sel: none (click prop)", (int)px + 10, (int)py + 46, 14, LIGHTGRAY);
     }
@@ -953,12 +1070,31 @@ void PropDevKit_Draw2D() {
         PropDevKit_CycleSelectedColor();
     }
 
-    DrawText(s_dev.statusMsg, (int)px + 10, (int)py + 232, 13, s_dev.statusTimer > 0.0f ? GREEN : LIGHTGRAY);
-    DrawText("Q/E rot | R reset | Wheel/[] size", (int)px + 10, (int)py + 250, 12, GRAY);
-    DrawText("Drag left click / Arrows move", (int)px + 10, (int)py + 266, 12, GRAY);
+    if (DrawButton({ px + 10.0f, py + 196.0f, 132.0f, 28.0f }, "Int - [-]", DARKGRAY, WHITE)) {
+        if (s_dev.selectedPropId != 0) {
+            float &it = s_dev.lightIntensities[s_dev.selectedPropId];
+            if (it <= 0.0f) it = 1.0f;
+            it = std::clamp(it - 0.2f, 0.1f, 3.0f);
+            ApplyLightColorAndIntensity(s_dev.selectedPropId);
+            SetStatus("Intensity: %.1f", it);
+        }
+    }
+    if (DrawButton({ px + 150.0f, py + 196.0f, 132.0f, 28.0f }, "Int + [=]", DARKGRAY, WHITE)) {
+        if (s_dev.selectedPropId != 0) {
+            float &it = s_dev.lightIntensities[s_dev.selectedPropId];
+            if (it <= 0.0f) it = 1.0f;
+            it = std::clamp(it + 0.2f, 0.1f, 3.0f);
+            ApplyLightColorAndIntensity(s_dev.selectedPropId);
+            SetStatus("Intensity: %.1f", it);
+        }
+    }
+
+    DrawText(s_dev.statusMsg, (int)px + 10, (int)py + 240, 13, s_dev.statusTimer > 0.0f ? GREEN : LIGHTGRAY);
+    DrawText("Q/E yaw | Shift+Q/E pitch | Ctrl roll", (int)px + 10, (int)py + 258, 12, GRAY);
+    DrawText("Drag/Shift+Wheel = dist | Wheel = size", (int)px + 10, (int)py + 274, 12, GRAY);
 
     bool locked = (s_dev.axisLock != AxisLock::None);
-    DrawText(TextFormat("Lock [X/Y/Z, Shift=fix]: %s", GetLockLabel(s_dev.axisLock)), (int)px + 10, (int)py + 286, 13, locked ? ORANGE : GRAY);
-    DrawText("Shift+G lamp | K spot/dir/pt | P pin", (int)px + 10, (int)py + 304, 12, GRAY);
-    DrawText("Same axis key again = unlock", (int)px + 10, (int)py + 320, 12, GRAY);
+    DrawText(TextFormat("Lock [X/Y/Z, Shift=fix]: %s", GetLockLabel(s_dev.axisLock)), (int)px + 10, (int)py + 294, 13, locked ? ORANGE : GRAY);
+    DrawText("Shift+G light node | K spot/dir/pt", (int)px + 10, (int)py + 312, 12, GRAY);
+    DrawText("P pin | -/= intensity | C color", (int)px + 10, (int)py + 328, 12, GRAY);
 }

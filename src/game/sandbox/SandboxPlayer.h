@@ -7,6 +7,7 @@
 // Jugador en primera persona: camara, mirada, movimiento (via ActorKit) y cuerpo fisico.
 void            SbPlayer_InitCamera();     // posicion/FOV iniciales
 void            SbPlayer_Spawn();          // cuerpo capsula + actor del jugador
+void            SbPlayer_SetPosition(Vector3 pos); // teletransporte (fisica + actor + camara)
 void            SbPlayer_Update();         // input -> mirada/movimiento -> camara (1 vez por frame)
 void            SbPlayer_ClearJump();      // consumir el salto encolado (tras ActorKit_UpdateAll)
 void            SbPlayer_Reset();          // olvidar ids (al apagar)

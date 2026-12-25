@@ -1,17 +1,24 @@
 #include "GameScene.h"
+#include "SceneRegistry.h"
 #include "LoadSettings.h"
-#include "sandbox/SandboxScene.h"
-//#include "spaceflight/SfScene.h"
-#include <cstring>
+#include <string>
 
-// Single place where the active scene is chosen.
-// In Configs/engine.cfg:   scene = sandbox        (default)
-//                          scene = spaceflight
-// Reads the configured scene name and returns the matching scene definition.
+// La escena la define Configs/engine.cfg del proyecto (scene = id).
+// Se cambia desde el editor; el juego no muestra ningun menu.
+
+std::vector<SceneEntry> &Scene_Registry() {
+    static std::vector<SceneEntry> list;   // se crea en el primer uso
+    return list;
+}
+
 const Scene *Scene_Select() {
     SettingsTable cfg = Settings_Load("Configs/engine.cfg");
-    const char *name = Settings_GetString(cfg, "scene", "sandbox");
-    //if (name && std::strcmp(name, "spaceflight") == 0) return Sf_GetScene();
-    (void)name;
-    return Sandbox_GetScene();
+    std::string name = Settings_GetString(cfg, "scene", "sandbox");
+    const auto &list = Scene_Registry();
+
+    for (const auto &entry : list)
+        if (name == entry.id) return entry.get();
+
+    TraceLog(LOG_WARNING, "Escena '%s' no existe", name.c_str());
+    return list.empty() ? nullptr : list.front().get();
 }

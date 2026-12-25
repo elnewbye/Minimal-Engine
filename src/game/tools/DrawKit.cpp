@@ -73,20 +73,6 @@ static void ApplySurfaceToModel(Model &m, Texture2D tex, Color tint) {
     }
 }
 
-// Applies shader, diffuse texture, and tint color to all materials on a model.
-static void ApplyModelSurface(Model &m, Texture2D tex, Color tint, Shader sh) {
-    if (m.materialCount <= 0 || !m.materials) return;
-    for (int i = 0; i < m.materialCount; i++) {
-        if (sh.id != 0) {
-            m.materials[i].shader = sh;
-        }
-        if (tex.id != 0) {
-            m.materials[i].maps[MATERIAL_MAP_DIFFUSE].texture = tex;
-        }
-        m.materials[i].maps[MATERIAL_MAP_DIFFUSE].color = tint;
-    }
-}
-
 struct WireSeg { float ax, ay, az, bx, by, bz; };
 static std::vector<WireSeg> s_wireSphere;
 static std::vector<WireSeg> s_wireCylinder;
@@ -328,11 +314,24 @@ static void DrawModelInternal(
     Model m = DrawKit_GetModel(modelPath);
     if (m.meshCount == 0) return;
 
-    Texture2D activeTex = ResolveDefaultOrGivenTexture(overrideTex);
+    ApplyShaderToModel(m, s_dk.shader);
 
-    ApplyModelSurface(m, activeTex, tint, s_dk.shader);
-    if (activeTex.id != 0) {
-        BindTextureSlot0(activeTex);
+    // Solo sobrescribimos TODOS los materiales si existe un override manual real.
+    // Si overrideTex.id == 0, dejamos intactos los materiales/texturas que raylib cargó del .mtl.
+    std::vector<Texture2D> savedTex;
+    std::vector<Color>     savedCol;
+    const bool hasOverride = (overrideTex.id != 0);
+
+    if (hasOverride && m.materialCount > 0 && m.materials) {
+        savedTex.reserve(m.materialCount);
+        savedCol.reserve(m.materialCount);
+        for (int i = 0; i < m.materialCount; i++) {
+            savedTex.push_back(m.materials[i].maps[MATERIAL_MAP_DIFFUSE].texture);
+            savedCol.push_back(m.materials[i].maps[MATERIAL_MAP_DIFFUSE].color);
+            m.materials[i].maps[MATERIAL_MAP_DIFFUSE].texture = overrideTex;
+            m.materials[i].maps[MATERIAL_MAP_DIFFUSE].color   = tint;
+        }
+        BindTextureSlot0(overrideTex);
     }
 
     BeginOrientedTransform(pos, rot);
@@ -346,7 +345,12 @@ static void DrawModelInternal(
     }
     EndOrientedTransform();
 
-    if (activeTex.id != 0) {
+    // Restaurar materiales originales del modelo cacheado
+    if (hasOverride) {
+        for (size_t i = 0; i < savedTex.size(); i++) {
+            m.materials[i].maps[MATERIAL_MAP_DIFFUSE].texture = savedTex[i];
+            m.materials[i].maps[MATERIAL_MAP_DIFFUSE].color   = savedCol[i];
+        }
         BindTextureSlot0({ 0 });
     }
 }
@@ -365,7 +369,7 @@ static const DrawKitMaterial *ResolveMaterial(const char *name) {
 void DrawKit_Init(Shader defaultShader) {
     if (s_dk.initialized) return;
 
-    s_dk.shader        = defaultShader;
+    s_dk.shader          = defaultShader;
     s_dk.debugWireframes = false;
     s_dk.gridEnabled     = true;
     s_dk.gridSlices      = 20;
@@ -526,6 +530,16 @@ Model DrawKit_GetModel(const char *modelPath) {
     }
 
     ApplyShaderToModel(m, s_dk.shader);
+
+    unsigned int defaultTexId = rlGetTextureIdDefault();
+    for (int i = 0; i < m.materialCount; i++) {
+        Texture2D &tex = m.materials[i].maps[MATERIAL_MAP_DIFFUSE].texture;
+        if (tex.id != 0 && tex.id != defaultTexId) {
+            SetTextureWrap(tex, TEXTURE_WRAP_REPEAT);
+            SetTextureFilter(tex, TEXTURE_FILTER_BILINEAR);
+        }
+    }
+
     s_dk.modelCache[modelPath] = m;
     return m;
 }
